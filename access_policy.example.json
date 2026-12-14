@@ -1,0 +1,9 @@
+{
+  "default": ["HR", "IT", "SALES"],
+  "users": {
+    "akash@example.com": ["*"]
+  },
+  "groups": {
+    "engineering": ["ENG", "PRODUCT"]
+  }
+}

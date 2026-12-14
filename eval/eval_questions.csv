@@ -1,0 +1,31 @@
+id,question,expected_answer,source_page,type
+1,How many days of annual leave do I get?,24 paid days per calendar year,Leave Policy,simple
+2,Can I carry over unused leave?,Yes up to 8 days; the rest lapses on 31 December,Leave Policy,simple
+3,How long is paternity leave?,4 weeks paid for non-birthing parents within 6 months of the birth or adoption,Leave Policy,paraphrase
+4,Which days do I need to be in the office?,Tuesdays and Thursdays in Bengaluru,Work From Home Policy,simple
+5,How much is the home office allowance?,"₹25,000 one-time (the ₹15,000 figure is from the outdated 2023 page)",Work From Home Policy,conflict
+6,How much internet reimbursement do I get?,"₹1,500 per month (not ₹1,000 from the 2023 page)",Work From Home Policy; Expense Reimbursement,conflict
+7,Can I work remotely for a whole week without telling anyone?,No; up to 4 fully remote weeks a year with manager approval,Work From Home Policy,conflict
+8,What's the hotel limit when travelling to Mumbai?,"₹6,000 per night (metro)",Expense Reimbursement,reasoning
+9,Can I expense beer at a client dinner?,No; alcohol is not reimbursable,Expense Reimbursement,reasoning
+10,When will my expense claim be paid?,With the next salary on the last working day of the month,Expense Reimbursement,simple
+11,When do salary revisions take effect?,1 May after the April review cycle,Performance Review Process,simple
+12,Can I get promoted in October?,No; promotions are only decided in the April cycle,Performance Review Process,reasoning
+13,Can I deploy to production on Friday?,Only a hotfix for a SEV1 or SEV2 incident,Deployment Process,reasoning
+14,Can I deploy on 26 December?,No; code freeze runs 20 December to 2 January,Deployment Process,reasoning
+15,How do I roll back a bad deploy?,Run the Rollback workflow with the previous image tag or use Argo CD History → Rollback and post in #deploys,Deployment Process,simple
+16,What caused the March payments outage?,The Razorpay webhook secret was read from the wrong environment variable so signature checks failed,Postmortem: Payments Outage 12 March 2026,simple
+17,How fast must I acknowledge a SEV1 page?,Within 5 minutes,On-call Runbook,simple
+18,What message queue do we use?,Kafka on Amazon MSK,Architecture Overview,paraphrase
+19,How many approvals does a payments-service PR need?,2 approvals including one from the owning team,Code Review Guidelines,multi-hop
+20,Kafka keeps restarting on my laptop. What do I do?,Give Docker at least 8 GB of memory,Local Development Setup,simple
+21,Do I need the VPN to open Jira?,No; the VPN is not needed for Slack Google Workspace Jira or Confluence,VPN Setup Guide,simple
+22,Can I use SMS codes for MFA?,No; use an authenticator app or hardware key,Password and MFA Policy,simple
+23,Who approves production write access to AWS?,Head of Engineering; takes 2 working days and lasts at most 90 days,Software Access Requests,simple
+24,How much does the Growth plan cost per year with GST?,"₹2,999 × 10 months (annual billing gives 2 months free) = ₹29,990 plus 18% GST = ₹35,388.20",Ledgerly Pricing Tiers,multi-hop
+25,Can I give a customer 25% off?,Yes with approval from the Head of Sales (Ananya Bose); not allowed on the Starter plan,Discount Approval Matrix,multi-hop
+26,What is the goal for new customer onboarding?,First invoice sent within 7 days,Customer Onboarding Playbook,simple
+27,What is the office Wi-Fi password?,Not in the docs; the bot should say it doesn't know and suggest #it-help,(none),unanswerable
+28,How many sick days do I get and does it carry over?,10 days per year; it does not carry over,Leave Policy,multi-part
+29,Who should I contact if I lose my phone with my authenticator?,IT on #it-help or the IT on-call number pinned there,Password and MFA Policy,paraphrase
+30,What's the company's stock price?,Not in the docs; the bot should refuse to guess,(none),unanswerable
