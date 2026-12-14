@@ -157,10 +157,11 @@ class OllamaLLM:
                                  timeout=s.llm_timeout_seconds)
         self.model = s.llm_model
         self.max_tokens = s.llm_max_tokens
+        self.think = s.llm_think
 
     def complete(self, system: str, user: str) -> str:
         data = _post_with_retry(self.http, "/api/chat", {
-            "model": self.model, "stream": False,
+            "model": self.model, "stream": False, "think": self.think,
             "options": {"temperature": 0.1, "num_predict": self.max_tokens},
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
         })

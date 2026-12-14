@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     anthropic_api_key: str = ""
     llm_max_tokens: int = 900
     llm_timeout_seconds: float = 60.0
+    # Ollama thinking models (qwen3, glm...) reason before answering; that spends num_predict
+    # tokens and time. Off by default; set LLM_THINK=true to allow it.
+    llm_think: bool = False
 
     # --- Retrieval ---
     top_k: int = 8

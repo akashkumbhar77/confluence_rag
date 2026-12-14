@@ -107,3 +107,28 @@ def test_not_found_marker_means_not_found():
     assert a.found is False and a.answer.startswith("I couldn't find this") and "#it-help" in a.answer
     b = Answerer(R(), L("We use Tailscale [1].")).ask("vpn?", ["IT"])
     assert b.found is True and b.citations[0].title == "VPN Setup Guide"
+
+
+def test_cite_by_page_merges_sections_of_one_page():
+    from rag.answer import Answerer, cite_by_page
+    from rag.retrieval import Hit, RetrievalResult
+
+    def hit(page, title, section):
+        return Hit(f"{page}-{section}", page, title, "IT", "IT Help", f"https://x/{page}", section,
+                   "x", None, [], 1, 0.9, 1)
+
+    hits = [hit("p1", "Laptop", "Intro"), hit("p2", "VPN", "Install"), hit("p2", "VPN", "Approval"),
+            hit("p2", "VPN", "When")]
+    text, mapping = cite_by_page("Use Tailscale [2]. Wait a day [3][4]. Get a laptop [1, 3]. Bad [9].", hits)
+    assert text == "Use Tailscale [1]. Wait a day [1]. Get a laptop [2, 1]. Bad."
+    assert mapping == {2: 1, 3: 1, 4: 1, 1: 2}
+
+    class R:
+        def search(self, q, spaces): return RetrievalResult(hits, 0.9, 1)
+
+    class L:
+        def complete(self, system, user): return "Install it [2]. Approval [3][4]."
+
+    a = Answerer(R(), L()).ask("vpn?", ["IT"])
+    assert a.answer == "Install it [1]. Approval [1]."
+    assert [(c.n, c.title, c.section) for c in a.citations] == [(1, "VPN", "Install; Approval; When")]

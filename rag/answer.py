@@ -69,6 +69,8 @@ def build_user_prompt(question: str, hits: list[Hit], today: datetime | None = N
 
 
 _CITE = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")
+# A run of adjacent markers such as "[3][5]" or "[3], [5, 6]".
+_CITE_RUN = re.compile(r"\[\d+(?:\s*,\s*\d+)*\](?:[\s,]*\[\d+(?:\s*,\s*\d+)*\])*")
 
 
 def used_citations(text: str, n_sources: int) -> list[int]:
@@ -79,6 +81,31 @@ def used_citations(text: str, n_sources: int) -> list[int]:
             if 1 <= k <= n_sources and k not in used:
                 used.append(k)
     return used
+
+
+def cite_by_page(text: str, hits: list[Hit]) -> tuple[str, dict[int, int]]:
+    """Renumber citations so each page has one number, in order of first use.
+
+    Sources are chunks, so several numbers can point at sections of one page. Markers are
+    rewritten to page numbers, adjacent markers merged ("[3][5]" -> "[1]"), and numbers that
+    match no source dropped. Returns the new text and a map from source number to page number.
+    """
+    page_n: dict[str, int] = {}
+    src_to_page: dict[int, int] = {}
+    for k in used_citations(text, len(hits)):
+        src_to_page[k] = page_n.setdefault(hits[k - 1].page_id, len(page_n) + 1)
+
+    def merge(m: re.Match) -> str:
+        nums: list[int] = []
+        for k in map(int, re.findall(r"\d+", m.group(0))):
+            n = src_to_page.get(k)
+            if n and n not in nums:
+                nums.append(n)
+        return f"[{', '.join(map(str, nums))}]" if nums else ""
+
+    text = _CITE_RUN.sub(merge, text)
+    text = re.sub(r"[ \t]+([.,;:!?])", r"\1", text)  # tidy space left by a dropped marker
+    return text, src_to_page
 
 
 class Answerer:
@@ -96,16 +123,20 @@ class Answerer:
         if abstained:
             rest = text[len("NOT_FOUND"):].lstrip(" :.-\n")
             text = "I couldn't find this in the Confluence pages you have access to." + (f" {rest}" if rest else "")
-        nums = used_citations(text, len(result.hits))
-        citations = [
-            Citation(n, h.title, h.url, h.space_name, h.heading_path,
-                     h.last_modified.isoformat() if h.last_modified else None)
-            for n, h in ((n, result.hits[n - 1]) for n in nums)
-        ]
-        found = bool(nums) and not abstained
+        text, src_to_page = cite_by_page(text, result.hits)
+        citations: list[Citation] = []
+        for k, n in src_to_page.items():
+            h = result.hits[k - 1]
+            if n > len(citations):
+                citations.append(Citation(n, h.title, h.url, h.space_name, h.heading_path,
+                                          h.last_modified.isoformat() if h.last_modified else None))
+            elif h.heading_path and h.heading_path not in citations[n - 1].section.split("; "):
+                c = citations[n - 1]
+                c.section = f"{c.section}; {h.heading_path}" if c.section else h.heading_path
+        found = bool(citations) and not abstained
         retrieval = []
         if debug:
-            retrieval = [{"n": i, "title": h.title, "section": h.heading_path, "score": round(h.score, 5),
+            retrieval = [{"n": i, "cited_as": src_to_page.get(i), "title": h.title, "section": h.heading_path, "score": round(h.score, 5),
                           "vector_sim": h.vector_sim, "keyword_rank": h.keyword_rank}
                          for i, h in enumerate(result.hits, 1)]
         return Answer(question, text, found, citations, int((time.monotonic() - t0) * 1000), retrieval)
