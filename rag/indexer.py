@@ -56,16 +56,15 @@ class Indexer:
         self.s = settings
         self.source = source
         self.space_names = space_names  # key -> display name, configured spaces only
-        self._embedders: dict[tuple[str, int], Embedder] = {}
+        self._embedders: dict[tuple, Embedder] = {}
 
     # ------------------------------------------------------------ helpers
 
     def embedder_for(self, conn: psycopg.Connection, index_name: str) -> Embedder:
-        model = db.get_state(conn, f"index:{index_name}:model") or self.s.embed_model
-        dim = int(db.get_state(conn, f"index:{index_name}:dim") or self.s.embed_dim)
-        key = (model, dim)
+        es = db.index_embed_settings(conn, index_name, self.s)
+        key = (es.embed_model, es.embed_dim, es.embed_query_prefix, es.embed_doc_prefix)
         if key not in self._embedders:
-            self._embedders[key] = make_embedder(self.s.model_copy(update={"embed_model": model, "embed_dim": dim}))
+            self._embedders[key] = make_embedder(es)
         return self._embedders[key]
 
     def _drop_chunks(self, conn: psycopg.Connection, page_id: str) -> int:
@@ -193,7 +192,8 @@ class Indexer:
         for name in targets:
             emb = embedders[name]
             chunks = chunk_page(ctx, sections, target_chars=self.s.chunk_target_chars,
-                                max_chars=self.s.chunk_max_chars, embed_model=emb.model)
+                                max_chars=self.s.chunk_max_chars, embed_model=emb.model,
+                                doc_prefix=emb.doc_prefix)
             todo = [c for c in chunks if existing[name].get(c.chunk_id) != c.content_hash]
             vectors = emb.embed_documents([c.search_text for c in todo]) if todo else []
             plan[name] = (chunks, todo, vectors)

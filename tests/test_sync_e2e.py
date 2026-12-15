@@ -210,3 +210,53 @@ def test_blue_green_rebuild(env):
     s2 = get_settings().model_copy(update={"embed_model": "hash-test-2", "embed_dim": 256})
     r2 = Retriever(s2, make_embedder(s2))
     assert r2.search("annual leave days", ALL, top_k=1).hits[0].title == "Leave Policy"
+
+
+def test_rebuild_stores_prefixes_and_search_uses_them(env):
+    fc, eng, retr, _ = env
+    eng.full_sync()
+    eng.rebuild_index("v2", model="hash-test", dim=512, query_prefix="q: ", doc_prefix="d: ")
+    with db.connect() as conn:
+        es = db.index_embed_settings(conn, "v2", get_settings())
+        v1 = db.index_embed_settings(conn, "v1", get_settings())
+        h1 = {r["chunk_id"]: r["content_hash"] for r in conn.execute("SELECT chunk_id, content_hash FROM chunks_v1")}
+        h2 = {r["chunk_id"]: r["content_hash"] for r in conn.execute("SELECT chunk_id, content_hash FROM chunks_v2")}
+    assert (es.embed_query_prefix, es.embed_doc_prefix) == ("q: ", "d: ")
+    assert (v1.embed_query_prefix, v1.embed_doc_prefix) == ("", "")  # v1 untouched
+    assert h1.keys() == h2.keys() and all(h1[k] != h2[k] for k in h1)  # prefix is part of the hash
+    r2 = Retriever(get_settings(), index="v2")  # no embedder given: built from v2's stored settings
+    with db.connect() as conn:
+        assert r2._embedder_for(conn, "v2").query_prefix == "q: "
+    assert r2.search("annual leave days", ALL, top_k=1).hits[0].title == "Leave Policy"
+
+
+def test_reranker_reorders_whole_pool(env):
+    fc, eng, _, _ = env
+    eng.full_sync()
+
+    class PreferVPN:
+        calls = []
+
+        def score(self, question, passages):
+            self.calls.append(len(passages))
+            return [1.0 if "Tailscale" in p else 0.0 for p in passages]
+
+    rr = PreferVPN()
+    r = Retriever(get_settings(), reranker=rr)
+    hits = r.search("annual leave days", ALL, top_k=3).hits
+    assert hits[0].title == "VPN Setup Guide" and hits[0].rerank_score == 1.0
+    assert rr.calls[0] > 12  # scored the fused pool, not just the top_k*4 slice
+    assert len({h.page_id for h in hits if h.title == "VPN Setup Guide"}) == 1
+
+
+def test_drop_index(env):
+    fc, eng, _, _ = env
+    eng.full_sync()
+    eng.rebuild_index("v2", model="hash-test-2", dim=256)
+    with pytest.raises(ValueError):
+        SyncEngine.drop_index("v1")  # active
+    SyncEngine.drop_index("v2")
+    with db.connect() as conn:
+        assert db.write_indexes(conn) == ["v1"]
+        assert conn.execute("SELECT to_regclass('chunks_v2') AS t").fetchone()["t"] is None
+        assert db.get_state(conn, "index:v2:model") is None

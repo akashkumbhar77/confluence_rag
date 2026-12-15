@@ -72,10 +72,11 @@ rag run                              # sync worker (separate terminal)
 | `rag full-sync` | Index every page in `CONFLUENCE_SPACES` |
 | `rag run` | Long-running worker: drains the queue, polls every `POLL_INTERVAL_SECONDS`, reconciles nightly at `RECONCILE_HOUR_UTC` |
 | `rag poll` / `rag reconcile` | Run one poll or reconcile now (handy as cron jobs) |
-| `rag ask "question" --user someone` | Ask from the terminal (`--debug` shows retrieval scores) |
-| `rag eval eval/eval_questions.csv --judge` | Score a question set |
-| `rag rebuild-index v2 --model <m> --dim <d>` | Build a new index next to the live one |
+| `rag ask "question" --user someone` | Ask from the terminal (`--debug` shows retrieval scores; `--index v2` searches a non-active index) |
+| `rag eval eval/eval_questions.csv --judge [--index v2]` | Score a question set |
+| `rag rebuild-index v2 --model <m> --dim <d> [--query-prefix ..] [--doc-prefix ..]` | Build a new index next to the live one; prefixes are stored with the index |
 | `rag activate-index v2 [--drop-old]` | Switch searches to it |
+| `rag drop-index v2` | Delete a non-active index (e.g. a rebuild that lost the comparison) |
 | `rag status` | Health and freshness numbers |
 
 ## API
@@ -120,6 +121,12 @@ so a forged or replayed webhook can't inject content.
 | Inside a company AWS account | Any OpenAI-compatible endpoint you host | Claude on Bedrock (add a provider) | Stays in the account |
 
 `EMBED_DIM` must match the model. Changing the embedding model = `rag rebuild-index` + `rag activate-index`.
+
+**Reranker.** `RERANK_MODEL` turns on a cross-encoder that re-scores the fused candidates (up to
+`RERANK_CANDIDATES`) before the top-k cut. On our eval set `cross-encoder/ms-marco-MiniLM-L12-v2`
+raised retrieval hit rate from 95.5% to 98.5% for about 4s per question on CPU; the larger
+`BAAI/bge-reranker-v2-m3` was no more accurate and about 4x slower. MiniLM is English-only.
+Install with `pip install -e ".[rerank]" --extra-index-url https://download.pytorch.org/whl/cpu`.
 
 ## Testing
 

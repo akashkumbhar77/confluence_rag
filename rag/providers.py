@@ -26,6 +26,8 @@ log = logging.getLogger(__name__)
 class Embedder(Protocol):
     model: str
     dim: int
+    query_prefix: str
+    doc_prefix: str
 
     def embed_documents(self, texts: list[str]) -> list[np.ndarray]: ...
 
@@ -59,8 +61,8 @@ class _BaseEmbedder:
         self.model = s.embed_model
         self.dim = s.embed_dim
         self.batch = s.embed_batch_size
-        self.qp = s.embed_query_prefix
-        self.dp = s.embed_doc_prefix
+        self.query_prefix = s.embed_query_prefix
+        self.doc_prefix = s.embed_doc_prefix
 
     def _embed(self, texts: list[str]) -> list[list[float]]:  # pragma: no cover - abstract
         raise NotImplementedError
@@ -77,11 +79,11 @@ class _BaseEmbedder:
     def embed_documents(self, texts: list[str]) -> list[np.ndarray]:
         out: list[np.ndarray] = []
         for i in range(0, len(texts), self.batch):
-            out += self._checked(self._embed([self.dp + t for t in texts[i:i + self.batch]]))
+            out += self._checked(self._embed([self.doc_prefix + t for t in texts[i:i + self.batch]]))
         return out
 
     def embed_query(self, text: str) -> np.ndarray:
-        return self._checked(self._embed([self.qp + text]))[0]
+        return self._checked(self._embed([self.query_prefix + text]))[0]
 
 
 class OllamaEmbedder(_BaseEmbedder):

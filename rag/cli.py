@@ -25,18 +25,19 @@ def _engine():
     return SyncEngine(get_settings())
 
 
-def _answerer():
+def _answerer(index: str | None = None):
     from .answer import Answerer
-    from .providers import make_embedder, make_llm
+    from .providers import make_llm
+    from .rerank import make_reranker
     from .retrieval import Retriever
 
     s = get_settings()
-    with db.connect() as conn:
-        idx = db.active_index(conn)
-        model = db.get_state(conn, f"index:{idx}:model") or s.embed_model
-        dim = int(db.get_state(conn, f"index:{idx}:dim") or s.embed_dim)
-    emb = make_embedder(s.model_copy(update={"embed_model": model, "embed_dim": dim}))
-    return Answerer(Retriever(s, emb), make_llm(s))
+    if index:
+        with db.connect() as conn:
+            db.chunk_table(index)  # validates the name
+            if db.get_state(conn, f"index:{index}:model") is None:
+                raise typer.BadParameter(f"index {index} does not exist")
+    return Answerer(Retriever(s, index=index, reranker=make_reranker(s)), make_llm(s))
 
 
 @app.command("init-db")
@@ -80,14 +81,14 @@ def run() -> None:
 
 @app.command()
 def ask(question: str, user: str = typer.Option(None, help="user id for the access policy"),
-        debug: bool = False) -> None:
+        debug: bool = False, index: str = typer.Option(None, help="search this index instead of the active one")) -> None:
     """Ask a question from the terminal."""
     _setup()
     from .access import AccessPolicy
 
     s = get_settings()
     spaces = AccessPolicy.load(s.confluence_spaces, s.access_policy_file).spaces_for(user)
-    ans = _answerer().ask(question, spaces, debug=debug)
+    ans = _answerer(index).ask(question, spaces, debug=debug)
     typer.echo(ans.answer)
     for c in ans.citations:
         typer.echo(f"  [{c.n}] {c.title} ({c.space}) - updated {c.last_modified or '?'} - {c.url}")
@@ -97,22 +98,26 @@ def ask(question: str, user: str = typer.Option(None, help="user id for the acce
 
 @app.command("eval")
 def eval_cmd(csv_path: str, out: str = "eval/results.csv", judge: bool = typer.Option(
-        False, help="use the LLM to grade answers against expected answers")) -> None:
+        False, help="use the LLM to grade answers against expected answers"),
+        index: str = typer.Option(None, help="evaluate this index instead of the active one")) -> None:
     """Run a question set and report retrieval hit rate, abstention and answer accuracy."""
     _setup()
     from .evaluate import load, run as run_eval
     from .providers import make_llm
 
     s = get_settings()
-    summary = run_eval(_answerer(), load(csv_path), s.confluence_spaces, make_llm(s) if judge else None, out)
+    summary = run_eval(_answerer(index), load(csv_path), s.confluence_spaces, make_llm(s) if judge else None, out)
     typer.echo(json.dumps(summary, indent=2))
 
 
 @app.command("rebuild-index")
-def rebuild_index(name: str, model: str = typer.Option(None), dim: int = typer.Option(None)) -> None:
+def rebuild_index(name: str, model: str = typer.Option(None), dim: int = typer.Option(None),
+                  query_prefix: str = typer.Option(None, help="text put before every question, e.g. "
+                                                   "'task: search result | query: ' for embeddinggemma"),
+                  doc_prefix: str = typer.Option(None, help="text put before every chunk, e.g. 'title: none | text: '")) -> None:
     """Build a new index (e.g. new embedding model) next to the live one."""
     _setup()
-    n = _engine().rebuild_index(name, model, dim)
+    n = _engine().rebuild_index(name, model, dim, query_prefix, doc_prefix)
     typer.echo(f"index {name} built ({n} jobs). Check it with `rag eval`, then `rag activate-index {name}`.")
 
 
@@ -124,6 +129,19 @@ def activate_index(name: str, drop_old: bool = False) -> None:
 
     SyncEngine.activate_index(name, drop_old)
     typer.echo(f"active index is now {name}")
+
+
+@app.command("drop-index")
+def drop_index(name: str) -> None:
+    """Delete an index that isn't the active one."""
+    _setup()
+    from .sync.engine import SyncEngine
+
+    try:
+        SyncEngine.drop_index(name)
+    except ValueError as e:
+        raise typer.BadParameter(str(e)) from e
+    typer.echo(f"index {name} dropped")
 
 
 @app.command("status")

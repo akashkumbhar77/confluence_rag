@@ -130,9 +130,29 @@ def ensure_index_table(conn: psycopg.Connection, index_name: str, dim: int) -> N
     )
 
 
-def set_index_meta(conn: psycopg.Connection, index_name: str, model: str, dim: int) -> None:
+def set_index_meta(conn: psycopg.Connection, index_name: str, model: str, dim: int,
+                   query_prefix: str | None = None, doc_prefix: str | None = None) -> None:
     set_state(conn, f"index:{index_name}:model", model)
     set_state(conn, f"index:{index_name}:dim", str(dim))
+    if query_prefix is not None:
+        set_state(conn, f"index:{index_name}:query_prefix", query_prefix)
+    if doc_prefix is not None:
+        set_state(conn, f"index:{index_name}:doc_prefix", doc_prefix)
+
+
+def index_embed_settings(conn: psycopg.Connection, index_name: str, s):
+    """Settings for embedding into / searching `index_name`: its stored model, dim and prefixes,
+    falling back to the global settings for anything the index doesn't record."""
+    def get(field: str, default):
+        v = get_state(conn, f"index:{index_name}:{field}")
+        return default if v is None else v
+
+    return s.model_copy(update={
+        "embed_model": get("model", s.embed_model),
+        "embed_dim": int(get("dim", s.embed_dim)),
+        "embed_query_prefix": get("query_prefix", s.embed_query_prefix),
+        "embed_doc_prefix": get("doc_prefix", s.embed_doc_prefix),
+    })
 
 
 def active_index(conn: psycopg.Connection) -> str:

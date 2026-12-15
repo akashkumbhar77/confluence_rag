@@ -92,6 +92,7 @@ def chunk_page(
     target_chars: int = 1400,
     max_chars: int = 2200,
     embed_model: str = "",
+    doc_prefix: str = "",
 ) -> list[Chunk]:
     chunks: list[Chunk] = []
     for section in sections:
@@ -112,7 +113,8 @@ def chunk_page(
         header = _context_header(ctx, section.path)
         for n, content in enumerate(pieces):
             search_text = f"{header}\n\n{content}"
-            digest = hashlib.sha256(f"{embed_model}\n{search_text}".encode()).hexdigest()
+            key = f"{embed_model}\n{doc_prefix}" if doc_prefix else embed_model
+            digest = hashlib.sha256(f"{key}\n{search_text}".encode()).hexdigest()
             chunks.append(
                 Chunk(
                     chunk_id=f"{ctx.page_id}:{path_key}:{n}",

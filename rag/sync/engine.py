@@ -217,7 +217,8 @@ class SyncEngine:
 
     # ------------------------------------------------------------ blue/green index rebuild
 
-    def rebuild_index(self, name: str, model: str | None = None, dim: int | None = None) -> int:
+    def rebuild_index(self, name: str, model: str | None = None, dim: int | None = None,
+                      query_prefix: str | None = None, doc_prefix: str | None = None) -> int:
         """Build index `name` (e.g. a new embedding model or chunking) while the live index keeps
         serving. Live updates are written to both indexes during the build. Then call activate_index.
         Pages are re-fetched; chunks whose hash is unchanged in the live index are not re-embedded."""
@@ -225,7 +226,9 @@ class SyncEngine:
         dim = dim or self.s.embed_dim
         with db.connect() as conn:
             db.ensure_index_table(conn, name, dim)
-            db.set_index_meta(conn, name, model, dim)
+            db.set_index_meta(conn, name, model, dim,
+                              self.s.embed_query_prefix if query_prefix is None else query_prefix,
+                              self.s.embed_doc_prefix if doc_prefix is None else doc_prefix)
             writes = db.write_indexes(conn)
             if name not in writes:
                 db.set_state(conn, "write_indexes", ",".join(writes + [name]))
@@ -234,6 +237,17 @@ class SyncEngine:
         for pid in pids:
             self.enqueue(pid, "force:rebuild", delay=0)
         return self.drain(max_seconds=24 * 3600)
+
+    @staticmethod
+    def drop_index(name: str) -> None:
+        """Delete an index that isn't serving (e.g. a rebuild that lost its comparison)."""
+        with db.connect() as conn:
+            t = db.chunk_table(name)  # validates
+            if name == db.active_index(conn):
+                raise ValueError(f"{name} is the active index; activate another one first")
+            db.set_state(conn, "write_indexes", ",".join(x for x in db.write_indexes(conn) if x != name))
+            conn.execute(f"DROP TABLE IF EXISTS {t}")
+            conn.execute("DELETE FROM sync_state WHERE key LIKE %s", (f"index:{name}:%",))
 
     @staticmethod
     def activate_index(name: str, drop_old: bool = False) -> None:

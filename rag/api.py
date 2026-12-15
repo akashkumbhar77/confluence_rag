@@ -23,7 +23,8 @@ from . import db, status
 from .access import AccessPolicy
 from .answer import Answerer
 from .config import Settings, get_settings
-from .providers import make_embedder, make_llm
+from .providers import make_llm
+from .rerank import make_reranker
 from .retrieval import Retriever
 from .sync import queue
 
@@ -55,12 +56,7 @@ def create_app(settings: Settings | None = None, answerer: Answerer | None = Non
     async def lifespan(_app: FastAPI):
         db.migrate()
         if answerer is None:
-            with db.connect() as conn:
-                idx = db.active_index(conn)
-                model = db.get_state(conn, f"index:{idx}:model") or s.embed_model
-                dim = int(db.get_state(conn, f"index:{idx}:dim") or s.embed_dim)
-            emb = make_embedder(s.model_copy(update={"embed_model": model, "embed_dim": dim}))
-            state["answerer"] = Answerer(Retriever(s, emb), make_llm(s))
+            state["answerer"] = Answerer(Retriever(s, reranker=make_reranker(s)), make_llm(s))
         else:
             state["answerer"] = answerer
         state["policy"] = AccessPolicy.load(s.confluence_spaces, s.access_policy_file)

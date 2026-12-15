@@ -53,6 +53,11 @@ class Settings(BaseSettings):
     max_chunks_per_page: int = 3
     min_vector_similarity: float = 0.35  # below this, with no keyword hit, we abstain
     hnsw_ef_search: int = 80
+    # Cross-encoder reranker (Hugging Face id, e.g. BAAI/bge-reranker-v2-m3). Empty = off.
+    # Needs the [rerank] extra. Re-scores the fused vector+keyword pool before the top_k cut.
+    rerank_model: str = ""
+    rerank_candidates: int = 80
+    rerank_max_length: int = 512
 
     # --- Chunking (characters; ~4 chars per token) ---
     chunk_target_chars: int = 1400

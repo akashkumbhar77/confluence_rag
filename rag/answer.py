@@ -121,7 +121,7 @@ class Answerer:
         text = self.llm.complete(SYSTEM_PROMPT, build_user_prompt(question, result.hits)).strip()
         abstained = text.upper().startswith("NOT_FOUND")
         if abstained:
-            rest = text[len("NOT_FOUND"):].lstrip(" :.-\n")
+            rest = text[len("NOT_FOUND"):].lstrip(" :.,;-\n")
             text = "I couldn't find this in the Confluence pages you have access to." + (f" {rest}" if rest else "")
         text, src_to_page = cite_by_page(text, result.hits)
         citations: list[Citation] = []
@@ -137,6 +137,7 @@ class Answerer:
         retrieval = []
         if debug:
             retrieval = [{"n": i, "cited_as": src_to_page.get(i), "title": h.title, "section": h.heading_path, "score": round(h.score, 5),
-                          "vector_sim": h.vector_sim, "keyword_rank": h.keyword_rank}
+                          "vector_sim": h.vector_sim, "keyword_rank": h.keyword_rank,
+                          "rerank_score": h.rerank_score}
                          for i, h in enumerate(result.hits, 1)]
         return Answer(question, text, found, citations, int((time.monotonic() - t0) * 1000), retrieval)
