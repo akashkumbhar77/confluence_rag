@@ -131,6 +131,15 @@ def activate_index(name: str, drop_old: bool = False) -> None:
     typer.echo(f"active index is now {name}")
 
 
+@app.command()
+def slack() -> None:
+    """Run the Slack bot (Socket Mode). The API must be running."""
+    _setup()
+    from .slack_bot import run as run_bot
+
+    run_bot(get_settings())
+
+
 @app.command("drop-index")
 def drop_index(name: str) -> None:
     """Delete an index that isn't the active one."""

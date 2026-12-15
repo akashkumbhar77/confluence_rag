@@ -21,6 +21,7 @@ dependencies = [
 anthropic = ["anthropic>=0.40"]
 # Cross-encoder reranker. CPU-only torch: pip install -e ".[rerank]" --extra-index-url https://download.pytorch.org/whl/cpu
 rerank = ["sentence-transformers>=3"]
+slack = ["slack-bolt>=1.18"]
 dev = ["pytest>=8", "respx>=0.21", "markdown>=3.5"]
 
 [project.scripts]

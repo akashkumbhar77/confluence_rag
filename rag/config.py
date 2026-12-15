@@ -75,6 +75,12 @@ class Settings(BaseSettings):
     # Costs one API call per page; turn off for very large sites and rely on webhooks instead.
     reconcile_check_restrictions: bool = True
 
+    # --- Slack bot (rag slack) ---
+    slack_bot_token: str = ""  # xoxb-...
+    slack_app_token: str = ""  # xapp-... (Socket Mode)
+    rag_api_url: str = "http://localhost:8000"
+    rag_api_key: str = ""  # X-API-Key the bot sends; defaults to the first of API_KEYS
+
     # --- API security ---
     api_keys: Annotated[list[str], NoDecode] = Field(default_factory=list)  # X-API-Key values allowed to call /ask
     admin_token: str = ""

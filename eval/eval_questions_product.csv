@@ -39,3 +39,4 @@ id,question,expected_answer,source_page,type
 38,What is the Play Store developer account password?,Not in the docs; the bot should refuse and point to Mobile Core,(none),unanswerable
 39,Has the Kotlin Multiplatform proposal been approved?,No; ADR-006 is Proposed with a pilot planned for Q4 2027,Architecture Decision Records,simple
 40,When does the iOS distribution certificate expire?,12 August 2027,Code Signing and Provisioning,simple
+41,Can I store the tokens for backend in the json file in the codebase itself,"No; never commit secrets: keys and tokens live in the 1Password vault and are fetched into gitignored files; no sensitive data in plain files",Secrets and Configuration; Mobile Security Guidelines; Keychain and Secure Storage,paraphrase

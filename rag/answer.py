@@ -122,6 +122,7 @@ class Answerer:
         abstained = text.upper().startswith("NOT_FOUND")
         if abstained:
             rest = text[len("NOT_FOUND"):].lstrip(" :.,;-\n")
+            rest = rest[:1].upper() + rest[1:]
             text = "I couldn't find this in the Confluence pages you have access to." + (f" {rest}" if rest else "")
         text, src_to_page = cite_by_page(text, result.hits)
         citations: list[Citation] = []

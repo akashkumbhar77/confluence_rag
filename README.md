@@ -79,6 +79,22 @@ rag run                              # sync worker (separate terminal)
 | `rag drop-index v2` | Delete a non-active index (e.g. a rebuild that lost the comparison) |
 | `rag status` | Health and freshness numbers |
 
+## Slack bot
+
+Answers @mentions (in a thread) and direct messages, with linked sources. It runs in Socket Mode,
+so it needs no public URL, and calls the API, which must be running.
+
+1. https://api.slack.com/apps → **Create New App** → **From a manifest** → paste `slack/manifest.yaml`.
+2. **Install to Workspace**, then copy the **Bot User OAuth Token** (`xoxb-…`) into `SLACK_BOT_TOKEN`.
+3. **Basic Information → App-Level Tokens → Generate** with scope `connections:write`; put the
+   `xapp-…` token in `SLACK_APP_TOKEN`.
+4. `pip install -e ".[slack]"`, start the API (`uvicorn rag.api:app --port 8000`), then `rag slack`.
+5. Invite the bot to a channel (`/invite @Confluence Assistant`) or DM it.
+
+The bot sends each asker's Slack email (lower-cased) as `user_id`, so `access_policy.json` lists
+people by email, matched case-insensitively. Without the `users:read.email` scope it falls back
+to the Slack user ID.
+
 ## API
 
 | Endpoint | Auth | Purpose |

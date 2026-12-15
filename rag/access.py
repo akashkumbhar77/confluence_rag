@@ -21,6 +21,8 @@ class AccessPolicy:
     def __init__(self, configured_spaces: list[str], policy: dict | None = None):
         self.all = list(configured_spaces)
         self.policy = policy
+        # Emails differ in case between systems (Slack vs the policy file): match users case-insensitively.
+        self._users = {k.lower(): v for k, v in (policy or {}).get("users", {}).items()}
 
     @classmethod
     def load(cls, configured_spaces: list[str], path: str) -> "AccessPolicy":
@@ -36,7 +38,7 @@ class AccessPolicy:
             return list(self.all)
         allowed = self._expand(self.policy.get("default", []))
         if user_id:
-            allowed |= self._expand(self.policy.get("users", {}).get(user_id, []))
+            allowed |= self._expand(self._users.get(user_id.lower(), []))
         for g in groups or []:
             allowed |= self._expand(self.policy.get("groups", {}).get(g, []))
         return sorted(allowed)
