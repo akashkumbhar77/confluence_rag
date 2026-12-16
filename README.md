@@ -138,10 +138,21 @@ so a forged or replayed webhook can't inject content.
 
 `EMBED_DIM` must match the model. Changing the embedding model = `rag rebuild-index` + `rag activate-index`.
 
+**Second search.** When the first search doesn't answer a question, the answer model rewords it and
+searches once more before the bot says "not found". The second search uses the same allowed spaces,
+and its answer is used only if it cites a source. Only those questions get slower (two more model
+calls); turn it off with `RETRY_NOT_FOUND=false`. `/ask` returns the reworded query as `retry_query`
+when the second search supplied the answer.
+
 **Reranker.** `RERANK_MODEL` turns on a cross-encoder that re-scores the fused candidates (up to
 `RERANK_CANDIDATES`) before the top-k cut. On our eval set `cross-encoder/ms-marco-MiniLM-L12-v2`
 raised retrieval hit rate from 95.5% to 98.5% for about 4s per question on CPU; the larger
-`BAAI/bge-reranker-v2-m3` was no more accurate and about 4x slower. MiniLM is English-only.
+`BAAI/bge-reranker-v2-m3` was no more accurate and about 4x slower. MiniLM is English-only,
+so questions mostly in another script (Hindi, Tamil...) skip it; set `RERANK_LATIN_ONLY=false` with a
+multilingual reranker. The best `RERANK_KEEP_TOP` (2) results of each search are always passed to the
+answer model in addition to the top-k, so the reranker can't drop a strong match. On the hard question
+set (`eval/eval_questions_hard.csv`: different wording, Hindi) these changes and `CANDIDATE_K=100`
+raised retrieval hit rate from 69% to 100%, with no change on the other sets.
 Install with `pip install -e ".[rerank]" --extra-index-url https://download.pytorch.org/whl/cpu`.
 
 ## Testing
@@ -151,7 +162,7 @@ the seed pages in `tests/fixtures/seed` and a deterministic test embedder.
 
 ```bash
 createdb rag_test   # or set TEST_DATABASE_URL
-pytest -q           # 26 tests: converter, chunking, client (mocked HTTP), sync end-to-end, API
+pytest -q           # 44 tests: converter, chunking, client (mocked HTTP), sync end-to-end, API
 ```
 
 ## Operating it

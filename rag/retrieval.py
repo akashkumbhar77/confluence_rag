@@ -17,6 +17,12 @@ from .rerank import Reranker
 RRF_K = 60
 
 
+def mostly_latin(text: str) -> bool:
+    """True if at least half of the letters are Latin (Hinglish counts, Devanagari doesn't)."""
+    letters = [c for c in text if c.isalpha()]
+    return not letters or 2 * sum(c < "\u0250" for c in letters) >= len(letters)
+
+
 @dataclass
 class Hit:
     chunk_id: str
@@ -77,7 +83,10 @@ class Retriever:
             index = self.index or db.active_index(conn)
             t = db.chunk_table(index)
             qvec = self._embedder_for(conn, index).embed_query(question)
-            conn.execute(f"SET LOCAL hnsw.ef_search = {int(self.s.hnsw_ef_search)}")
+            # HNSW returns at most ef_search rows and filters by space afterwards: look at enough
+            # rows, and keep scanning (pgvector 0.8+) until the allowed spaces fill the limit.
+            conn.execute(f"SET LOCAL hnsw.ef_search = {min(max(int(self.s.hnsw_ef_search), n), 1000)}")
+            conn.execute("SET LOCAL hnsw.iterative_scan = strict_order")
             vec_rows = conn.execute(
                 f"""SELECT chunk_id, 1 - (embedding <=> %s) AS sim FROM {t}
                     WHERE space_key = ANY(%s) ORDER BY embedding <=> %s LIMIT %s""",
@@ -104,8 +113,15 @@ class Retriever:
             if not fused:
                 return RetrievalResult([], 0.0, 0)
 
-            pool = self.s.rerank_candidates if self.reranker else top_k * 4
+            use_reranker = self.reranker is not None and (
+                not self.s.rerank_latin_only or mostly_latin(question))
+            pool = self.s.rerank_candidates if use_reranker else top_k * 4
             ordered = sorted(fused, key=fused.get, reverse=True)[: max(pool, top_k)]
+            keep: list[str] = []
+            if use_reranker:
+                k = self.s.rerank_keep_top
+                keep = list(dict.fromkeys(r["chunk_id"] for r in [*vec_rows[:k], *kw_rows[:k]]))
+                ordered += [cid for cid in keep if cid not in ordered]
             rows = conn.execute(
                 f"""SELECT c.chunk_id, c.page_id, c.heading_path, c.content, c.search_text, c.space_key,
                            p.title, p.space_name, p.url, p.last_modified, p.breadcrumb
@@ -116,20 +132,33 @@ class Retriever:
 
         by_id = {r["chunk_id"]: r for r in rows}
         rerank: dict[str, float] = {}
-        if self.reranker:
+        if use_reranker:
             # The cross-encoder sees title, breadcrumb and heading too (they're in search_text).
             cand = [cid for cid in ordered if cid in by_id]
             rerank = dict(zip(cand, self.reranker.score(question, [by_id[c]["search_text"] for c in cand])))
             ordered = sorted(cand, key=rerank.get, reverse=True)
+        # The top_k in rank order, plus any protected result that missed the cut (so at most
+        # 2 * rerank_keep_top extra). Extra slots, because taking them from the top_k lost good pages.
         per_page: dict[str, int] = {}
+        chosen: set[str] = set()
+
+        def choose(cids: list[str], limit: int) -> None:
+            for cid in cids:
+                if len(chosen) >= limit:
+                    return
+                r = by_id.get(cid)
+                if r is None or cid in chosen or per_page.get(r["page_id"], 0) >= self.s.max_chunks_per_page:
+                    continue
+                per_page[r["page_id"]] = per_page.get(r["page_id"], 0) + 1
+                chosen.add(cid)
+
+        choose(ordered, top_k)
+        choose(keep, top_k + len(keep))
         hits: list[Hit] = []
         for cid in ordered:
-            r = by_id.get(cid)
-            if r is None:
+            if cid not in chosen:
                 continue
-            if per_page.get(r["page_id"], 0) >= self.s.max_chunks_per_page:
-                continue
-            per_page[r["page_id"]] = per_page.get(r["page_id"], 0) + 1
+            r = by_id[cid]
             hits.append(Hit(
                 chunk_id=cid, page_id=r["page_id"], title=r["title"], space_key=r["space_key"],
                 space_name=r["space_name"] or r["space_key"], url=r["url"] or "",
@@ -137,8 +166,6 @@ class Retriever:
                 breadcrumb=list(r["breadcrumb"] or []), score=fused[cid],
                 vector_sim=sims.get(cid), keyword_rank=ranks.get(cid), rerank_score=rerank.get(cid),
             ))
-            if len(hits) >= top_k:
-                break
 
         best = max(sims.values(), default=0.0)
         if best < self.s.min_vector_similarity and not kw_rows:

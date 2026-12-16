@@ -1,0 +1,17 @@
+id,question,expected_answer,source_page,type
+1,Which broker carries events between our backend services?,Kafka (Amazon MSK),Architecture Overview; Kafka Topic Catalogue,wording
+2,क्या मैं भेजा हुआ इनवॉइस बदल सकता हूँ?,No; a sent invoice is final and needs a credit note,Invoice Creation,hindi
+3,मुझे साल में कितनी छुट्टियाँ मिलती हैं?,24 days of paid annual leave,Leave Policy,hindi
+4,ऑटोमैटिक पेमेंट रिमाइंडर कब भेजे जाते हैं?,3 days before the due date; on the due date; 7 days after; then every 7 days up to 4 more times,Payment Reminders,hindi
+5,वीपीएन कैसे सेट करें?,Install Tailscale and sign in with the Google Workspace account; IT approves the device within 1 working day,VPN Setup Guide,hindi
+6,बिजली या नेट न होने पर क्या ऐप में बिल बना सकते हैं?,Yes; invoices can be created offline and sync later,Offline-first Sync Engine; What Ledgerly Mobile Does; Invoice Creation,hindi
+7,How do we undo a bad production release of a server?,Run the Rollback workflow with the previous image tag or use Argo CD History then Rollback and post in #deploys,Deployment Process,wording
+8,My computer got stolen. What now?,Raise a ticket in Jira Service Management the same day with a copy of the police report,Laptop Request and Replacement,wording
+9,How long can a new dad stay home with the baby?,4 weeks of paid leave within 6 months of the birth or adoption,Leave Policy,wording
+10,Where do login credentials get saved on an iPhone?,Tokens are kept in the Keychain,Keychain and Secure Storage,wording
+11,How do we turn a feature off quickly without shipping a new build?,Use an Unleash kill switch flag,Feature Flags; Staged Rollouts and Halting a Release,wording
+12,How do we stop the same request from being processed twice when the phone retries?,Every write sends an Idempotency-Key (the outbox row UUID),Offline-first Sync Engine; Error Handling and Retries,wording
+13,How far back can we recover lost production data?,Point-in-time restore for 35 days; monthly snapshots are kept 8 years,Runbook: Database Restore,wording
+14,What is the cheapest subscription and how many bills can I raise on it?,Starter at Rs 999 per month with 100 invoices,Ledgerly Pricing Tiers,wording
+15,Which tool holds our shared company logins?,1Password,Password and MFA Policy; Secrets and Configuration,wording
+16,How do we keep app and server tax maths identical?,412 shared GST test vectors run by both apps and the backend,GST Calculation Rules,wording

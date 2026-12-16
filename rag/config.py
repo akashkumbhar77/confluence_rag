@@ -49,7 +49,7 @@ class Settings(BaseSettings):
 
     # --- Retrieval ---
     top_k: int = 8
-    candidate_k: int = 40
+    candidate_k: int = 100  # results taken from each search (vector, keyword) before fusion
     max_chunks_per_page: int = 3
     min_vector_similarity: float = 0.35  # below this, with no keyword hit, we abstain
     hnsw_ef_search: int = 80
@@ -57,7 +57,16 @@ class Settings(BaseSettings):
     # Needs the [rerank] extra. Re-scores the fused vector+keyword pool before the top_k cut.
     rerank_model: str = ""
     rerank_candidates: int = 80
+    # The best N results of each search always reach the model, added after the top_k if the
+    # reranker left them out.
+    rerank_keep_top: int = 2
+    # Skip the reranker when the question is mostly in a non-Latin script (Hindi, Tamil...). English
+    # rerankers rank those badly. Set to false with a multilingual reranker.
+    rerank_latin_only: bool = True
     rerank_max_length: int = 512
+    # When the first search doesn't answer the question, let the LLM reword it and search once more
+    # (same spaces). Costs two extra LLM calls, only on questions that would end in "not found".
+    retry_not_found: bool = True
 
     # --- Chunking (characters; ~4 chars per token) ---
     chunk_target_chars: int = 1400

@@ -56,7 +56,8 @@ def create_app(settings: Settings | None = None, answerer: Answerer | None = Non
     async def lifespan(_app: FastAPI):
         db.migrate()
         if answerer is None:
-            state["answerer"] = Answerer(Retriever(s, reranker=make_reranker(s)), make_llm(s))
+            state["answerer"] = Answerer(Retriever(s, reranker=make_reranker(s)), make_llm(s),
+                                         retry_not_found=s.retry_not_found)
         else:
             state["answerer"] = answerer
         state["policy"] = AccessPolicy.load(s.confluence_spaces, s.access_policy_file)

@@ -260,3 +260,39 @@ def test_drop_index(env):
         assert db.write_indexes(conn) == ["v1"]
         assert conn.execute("SELECT to_regclass('chunks_v2') AS t").fetchone()["t"] is None
         assert db.get_state(conn, "index:v2:model") is None
+
+
+class _Backwards:
+    """A reranker that dislikes whatever mentions leave."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def score(self, question, passages):
+        self.calls += 1
+        return [-1.0 if "leave" in p.lower() else 1.0 for p in passages]
+
+
+def test_best_match_of_each_search_survives_a_bad_reranker(env):
+    fc, eng, _, _ = env
+    eng.full_sync()
+    s, q = get_settings(), "How many days of annual leave do I get?"
+    keep = Retriever(s, reranker=_Backwards())
+    off = Retriever(s.model_copy(update={"rerank_keep_top": 0}), reranker=_Backwards())
+    assert "Leave Policy" not in [h.title for h in off.search(q, ALL, top_k=3).hits]
+    hits = keep.search(q, ALL, top_k=3).hits
+    assert "Leave Policy" in [h.title for h in hits]
+    assert 3 < len(hits) <= 3 + 2 * s.rerank_keep_top and len({h.chunk_id for h in hits}) == len(hits)
+    assert {h.space_key for h in keep.search(q, ["IT"]).hits} <= {"IT"}
+
+
+def test_reranker_is_skipped_for_non_latin_questions(env):
+    fc, eng, _, _ = env
+    eng.full_sync()
+    s, rr = get_settings(), _Backwards()
+    Retriever(s, reranker=rr).search("मुझे leave policy में कितनी छुट्टियाँ मिलती हैं?", ALL)
+    assert rr.calls == 0
+    Retriever(s, reranker=rr).search("mujhe kitni leave milti hai?", ALL)
+    assert rr.calls == 1
+    Retriever(s.model_copy(update={"rerank_latin_only": False}), reranker=rr).search("कितनी छुट्टियाँ?", ALL)
+    assert rr.calls == 2

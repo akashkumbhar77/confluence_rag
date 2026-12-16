@@ -37,7 +37,8 @@ def _answerer(index: str | None = None):
             db.chunk_table(index)  # validates the name
             if db.get_state(conn, f"index:{index}:model") is None:
                 raise typer.BadParameter(f"index {index} does not exist")
-    return Answerer(Retriever(s, index=index, reranker=make_reranker(s)), make_llm(s))
+    return Answerer(Retriever(s, index=index, reranker=make_reranker(s)), make_llm(s),
+                    retry_not_found=s.retry_not_found)
 
 
 @app.command("init-db")
