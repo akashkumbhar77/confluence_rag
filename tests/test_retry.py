@@ -75,3 +75,17 @@ def test_first_result_is_kept_when_retry_does_not_help():
         a = ask(search, model)
         assert not a.found and "sk #platform" in a.answer and a.retry_query is None
         assert not search.results and not model.answers
+
+
+def test_marker_after_a_partial_answer_triggers_the_retry():
+    s = Search([hit("a")], [hit("b", "Kafka Topics")])
+    a = ask(s, Model("Pages mention topics [1].\n\nNOT_FOUND The name is not stated.", "We use Kafka [1]."))
+    assert a.found and a.answer == "We use Kafka [1]."
+
+
+def test_marker_is_never_shown_and_quoted_codes_are_not_the_marker():
+    a = Answerer(Search([hit("a")]), Model("Pages mention topics [1].\n\nNOT_FOUND The name is not stated.")).ask(Q, ["ENG"])
+    assert not a.found and "NOT_FOUND" not in a.answer and "Pages mention topics [1]." in a.answer
+    assert a.answer.startswith("I couldn't find a complete answer")
+    a = Answerer(Search([hit("a")]), Model("The API returns PAGE_NOT_FOUND or `NOT_FOUND` [1].")).ask(Q, ["ENG"])
+    assert a.found and "PAGE_NOT_FOUND" in a.answer

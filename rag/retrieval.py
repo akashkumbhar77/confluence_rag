@@ -6,7 +6,7 @@ sees) content from spaces they are not allowed to read.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 
 from . import db
@@ -170,4 +170,29 @@ class Retriever:
         best = max(sims.values(), default=0.0)
         if best < self.s.min_vector_similarity and not kw_rows:
             return RetrievalResult([], best, 0)
-        return RetrievalResult(hits, best, len(kw_rows))
+        return RetrievalResult(self._expand(hits, spaces, t), best, len(kw_rows))
+
+    def _expand(self, hits: list[Hit], spaces: list[str], table: str) -> list[Hit]:
+        """Add the missing sections of the best few pages, each right after its page's own hits."""
+        pages = list(dict.fromkeys(h.page_id for h in hits))[: max(self.s.expand_pages, 0)]
+        if not pages:
+            return hits
+        with db.connect() as conn:
+            rows = conn.execute(
+                f"""SELECT * FROM (
+                        SELECT c.chunk_id, c.page_id, c.heading_path, c.content, c.ordinal,
+                               sum(length(c.content)) OVER (PARTITION BY c.page_id) AS page_chars
+                        FROM {table} c JOIN pages p USING (page_id)
+                        WHERE c.page_id = ANY(%s) AND c.space_key = ANY(%s) AND p.status = 'current') x
+                    WHERE page_chars <= %s ORDER BY heading_path, ordinal""",
+                (pages, spaces, self.s.expand_max_chars),
+            ).fetchall()
+        have = {h.chunk_id for h in hits}
+        out: list[Hit] = []
+        for pid in dict.fromkeys(h.page_id for h in hits):
+            own = [h for h in hits if h.page_id == pid]
+            out += own
+            out += [replace(own[0], chunk_id=r["chunk_id"], heading_path=r["heading_path"], content=r["content"],
+                            score=0.0, vector_sim=None, keyword_rank=None, rerank_score=None)
+                    for r in rows if r["page_id"] == pid and r["chunk_id"] not in have]
+        return out

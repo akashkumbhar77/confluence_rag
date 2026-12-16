@@ -132,3 +132,14 @@ def test_cite_by_page_merges_sections_of_one_page():
     a = Answerer(R(), L()).ask("vpn?", ["IT"])
     assert a.answer == "Install it [1]. Approval [1]."
     assert [(c.n, c.title, c.section) for c in a.citations] == [(1, "VPN", "Install; Approval; When")]
+
+
+def test_formulas_are_computed_safely():
+    from rag.answer import compute_formulas as f
+
+    assert f("Cost ₹{{2999 * 10 * 1.18}} a year [1].") == "Cost ₹35,388.20 a year [1]."
+    assert f("{{₹2,999 × 10 + 18%}}") == "29,990.18"
+    assert [f("{{%s}}" % x) for x in ("999", "1000", "1234567", "-100000", "0.1 + 0.2")] == [
+        "999", "1,000", "12,34,567", "-1,00,000", "0.30"]
+    for bad in ("1/0", "__import__('os')", "9**9", "price * 2", ""):
+        assert f("{{%s}}" % bad) == bad

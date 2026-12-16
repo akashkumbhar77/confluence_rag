@@ -91,9 +91,15 @@ so it needs no public URL, and calls the API, which must be running.
 4. `pip install -e ".[slack]"`, start the API (`uvicorn rag.api:app --port 8000`), then `rag slack`.
 5. Invite the bot to a channel (`/invite @Confluence Assistant`) or DM it.
 
-The bot sends each asker's Slack email (lower-cased) as `user_id`, so `access_policy.json` lists
-people by email, matched case-insensitively. Without the `users:read.email` scope it falls back
-to the Slack user ID.
+What it searches depends on who can see the answer:
+
+* **Direct messages** use the asker's own access. The bot sends their Slack email (lower-cased) as
+  `user_id`, so `access_policy.json` lists people by email, matched case-insensitively. Without the
+  `users:read.email` scope it falls back to the Slack user ID.
+* **Channels, private ones included,** use only the policy's `default` spaces, whoever asks, because
+  everyone in the channel can read the answer. If nothing is found, the bot suggests a direct message.
+
+So `default` must only list spaces that everyone in the Slack workspace may read, guests included.
 
 ## API
 
@@ -144,6 +150,12 @@ and its answer is used only if it cites a source. Only those questions get slowe
 calls); turn it off with `RETRY_NOT_FOUND=false`. `/ask` returns the reworded query as `retry_query`
 when the second search supplied the answer.
 
+**Whole pages.** Search often finds the right page through the wrong section, so the remaining sections
+of the best `EXPAND_PAGES` (3) pages are sent too, if the page is under `EXPAND_MAX_CHARS` (4000).
+
+**Calculations.** The model writes formulas such as `{{2999 * 10 * 1.18}}` and code computes them
+(`compute_formulas` in `rag/answer.py`), because small models get arithmetic wrong.
+
 **Reranker.** `RERANK_MODEL` turns on a cross-encoder that re-scores the fused candidates (up to
 `RERANK_CANDIDATES`) before the top-k cut. On our eval set `cross-encoder/ms-marco-MiniLM-L12-v2`
 raised retrieval hit rate from 95.5% to 98.5% for about 4s per question on CPU; the larger
@@ -162,7 +174,7 @@ the seed pages in `tests/fixtures/seed` and a deterministic test embedder.
 
 ```bash
 createdb rag_test   # or set TEST_DATABASE_URL
-pytest -q           # 44 tests: converter, chunking, client (mocked HTTP), sync end-to-end, API
+pytest -q           # 50 tests: converter, chunking, client (mocked HTTP), sync end-to-end, API
 ```
 
 ## Operating it

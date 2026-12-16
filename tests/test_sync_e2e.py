@@ -276,7 +276,7 @@ class _Backwards:
 def test_best_match_of_each_search_survives_a_bad_reranker(env):
     fc, eng, _, _ = env
     eng.full_sync()
-    s, q = get_settings(), "How many days of annual leave do I get?"
+    s, q = get_settings().model_copy(update={"expand_pages": 0}), "How many days of annual leave do I get?"
     keep = Retriever(s, reranker=_Backwards())
     off = Retriever(s.model_copy(update={"rerank_keep_top": 0}), reranker=_Backwards())
     assert "Leave Policy" not in [h.title for h in off.search(q, ALL, top_k=3).hits]
@@ -296,3 +296,15 @@ def test_reranker_is_skipped_for_non_latin_questions(env):
     assert rr.calls == 1
     Retriever(s.model_copy(update={"rerank_latin_only": False}), reranker=rr).search("कितनी छुट्टियाँ?", ALL)
     assert rr.calls == 2
+
+
+def test_best_pages_are_sent_whole_within_the_allowed_spaces(env):
+    fc, eng, _, _ = env
+    eng.full_sync()
+    s, q = get_settings(), "annual leave days"
+    leave = {r["chunk_id"] for r in chunk_rows(fc.by_title("Leave Policy").id)}
+    got = lambda **kw: Retriever(s.model_copy(update=kw)).search(q, ["HR"], top_k=1).hits
+    assert len(got(expand_pages=0)) == 1
+    assert {h.chunk_id for h in got()} == leave and len(got()) == len(leave) > 1
+    assert len(got(expand_max_chars=100)) == 1  # long pages are not expanded
+    assert {h.space_key for h in got()} == {"HR"}

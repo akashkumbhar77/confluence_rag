@@ -1,5 +1,5 @@
 from rag.access import AccessPolicy
-from rag.slack_bot import (API_DOWN, NOT_A_QUESTION, THINKING, Identity, answer_blocks, answer_in_slack,
+from rag.slack_bot import (API_DOWN, CHANNEL_HINT, NOT_A_QUESTION, THINKING, Identity, answer_blocks, answer_in_slack,
                            clean_question, to_mrkdwn)
 
 
@@ -61,11 +61,11 @@ def test_answer_in_slack_posts_placeholder_then_answer_with_email_identity():
 
     ident = Identity(slack)
     for _ in range(2):
-        answer_in_slack(slack, ask, ident, channel="C1", thread_ts="9.9", slack_user="U1",
-                        text="<@UBOT> leave days?")
+        answer_in_slack(slack, ask, ident, channel="D1", thread_ts="9.9", slack_user="U1",
+                        text="<@UBOT> leave days?", private=True)
     assert asked[0] == ("leave days?", "akash@example.com")  # lower-cased email
     assert slack.lookups == 1  # cached
-    assert slack.posts[0] == {"channel": "C1", "thread_ts": "9.9", "text": THINKING}
+    assert slack.posts[0] == {"channel": "D1", "thread_ts": "9.9", "text": THINKING}
     assert slack.updates[0]["ts"] == "111.222" and "*24 days*" in slack.updates[0]["text"]
 
 
@@ -90,3 +90,44 @@ def test_policy_matches_emails_case_insensitively():
     p = AccessPolicy(["HR", "ENG"], {"default": ["HR"], "users": {"Akash@Example.com": ["*"]}})
     assert p.spaces_for("akash@example.com") == ["ENG", "HR"]
     assert p.spaces_for("someone@else.com") == ["HR"]
+
+
+def test_channel_answers_never_use_personal_access(monkeypatch):
+    """Drive the real event handlers: a mention asks without an identity, a DM asks as the person."""
+    import slack_bolt
+
+    from rag.config import Settings
+    from rag.slack_bot import build_app
+
+    handlers = {}
+
+    class App:
+        def __init__(self, token):
+            self.client = FakeSlack()
+
+        def event(self, name):
+            return lambda fn: handlers.setdefault(name, fn)
+
+    class Rag:
+        asked = []
+
+        def ask(self, q, uid):
+            self.asked.append(uid)
+            return {"answer": "I couldn't find this.", "found": False, "citations": []}
+
+    monkeypatch.setattr(slack_bolt, "App", App)
+    app = build_app(Settings(slack_bot_token="x"), Rag())
+    hints = lambda: CHANNEL_HINT in str(app.client.updates[-1]["blocks"])
+
+    handlers["app_mention"]({"channel": "C1", "ts": "1.1", "user": "U1", "text": "<@UBOT> kafka?"}, app.client)
+    assert Rag.asked == [None] and app.client.lookups == 0 and hints()
+    handlers["message"]({"channel": "D1", "channel_type": "im", "user": "U1", "text": "kafka?"}, app.client)
+    assert Rag.asked == [None, "akash@example.com"] and not hints()
+    handlers["message"]({"channel": "C1", "channel_type": "channel", "user": "U1", "text": "kafka?"}, app.client)
+    assert len(Rag.asked) == 2
+
+
+def test_channel_hint_only_when_nothing_was_found():
+    slack = FakeSlack()
+    answer_in_slack(slack, lambda q, uid: ANSWER, Identity(slack), channel="C1", thread_ts="1", slack_user="U1", text="leave?")
+    assert CHANNEL_HINT not in str(slack.updates[-1])

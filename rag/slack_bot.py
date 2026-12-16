@@ -1,8 +1,11 @@
 """Slack bot: answers @mentions (in a thread) and direct messages by calling the RAG API.
 
-Runs in Socket Mode (an outbound websocket), so it needs no public URL. Each asker is identified
-by their Slack email (falling back to their Slack user ID), which the API's access policy maps
-to the Confluence spaces they may search.
+Runs in Socket Mode (an outbound websocket), so it needs no public URL.
+
+Who sees the answer decides what may be searched:
+* Direct message: only the asker sees it, so their own access applies. They are identified by Slack
+  email (falling back to their Slack user ID), which the API's access policy maps to spaces.
+* Channel: everyone there sees it, so only the policy's "default" spaces are searched, whoever asks.
 
 Run: rag slack   (needs SLACK_BOT_TOKEN, SLACK_APP_TOKEN, RAG_API_URL and an API key; the API
 must be running). Create the Slack app from slack/manifest.yaml.
@@ -24,6 +27,8 @@ log = logging.getLogger(__name__)
 THINKING = ":mag: Searching Confluence…"
 API_DOWN = ":warning: I can't reach the knowledge base right now. Please try again in a few minutes."
 NOT_A_QUESTION = "Ask me a question about our Confluence docs, e.g. _How many days of annual leave do I get?_"
+CHANNEL_HINT = ("In channels I only search pages that everyone can read. "
+                "Send me a direct message to search everything you have access to.")
 MAX_TEXT = 2900  # Slack section blocks hold 3000 characters
 
 _MENTION = re.compile(r"<@[A-Z0-9]+>")
@@ -111,7 +116,8 @@ class RagClient:
         self.http = httpx.Client(base_url=base_url.rstrip("/"), timeout=timeout,
                                  headers={"X-API-Key": api_key})
 
-    def ask(self, question: str, user_id: str) -> dict:
+    def ask(self, question: str, user_id: str | None) -> dict:
+        """user_id None: the API searches only the policy's default spaces."""
         r = self.http.post("/ask", json={"question": question, "user_id": user_id})
         r.raise_for_status()
         return r.json()
@@ -119,17 +125,24 @@ class RagClient:
 
 # ------------------------------------------------------------------ one question, end to end
 
-def answer_in_slack(client: Any, ask: Callable[[str, str], dict], identity: Identity, *,
-                    channel: str, thread_ts: str | None, slack_user: str, text: str) -> None:
-    """Post a placeholder, ask the RAG API, then replace the placeholder with the answer."""
+def answer_in_slack(client: Any, ask: Callable[[str, str | None], dict], identity: Identity, *,
+                    channel: str, thread_ts: str | None, slack_user: str, text: str,
+                    private: bool = False) -> None:
+    """Post a placeholder, ask the RAG API, then replace the placeholder with the answer.
+
+    private: only the asker can see the reply, so it may use their personal access. Leave it False
+    anywhere other people can read along.
+    """
     question = clean_question(text)
     if len(question) < 2:
         client.chat_postMessage(channel=channel, thread_ts=thread_ts, text=NOT_A_QUESTION)
         return
     placeholder = client.chat_postMessage(channel=channel, thread_ts=thread_ts, text=THINKING)
     try:
-        ans = ask(question, identity.user_id(slack_user))
+        ans = ask(question, identity.user_id(slack_user) if private else None)
         fallback, blocks = answer_blocks(ans)
+        if not private and not ans.get("found"):
+            blocks.append({"type": "context", "elements": [{"type": "mrkdwn", "text": CHANNEL_HINT}]})
         log.info("answered %s (found=%s, %s ms)", slack_user, ans.get("found"), ans.get("latency_ms"))
     except Exception:  # noqa: BLE001 - always tell the user something
         log.exception("ask failed for %s", slack_user)
@@ -160,7 +173,7 @@ def build_app(s: Settings, rag: RagClient | None = None):
             return
         answer_in_slack(client, rag.ask, identity, channel=event["channel"],
                         thread_ts=event.get("thread_ts"), slack_user=event["user"],
-                        text=event.get("text", ""))
+                        text=event.get("text", ""), private=True)
 
     return app
 
