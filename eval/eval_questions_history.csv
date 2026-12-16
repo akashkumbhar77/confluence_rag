@@ -1,0 +1,19 @@
+id,question,expected_answer,source_page,type
+1,When did version 5.8 start rolling out and did it need a hotfix?,Wed 2 September 2026; yes 5.8.1 on iOS only,Release 5.8,simple
+2,Why was there no mobile release on 11 November 2026?,Regression would have fallen in Diwali week so the train was skipped,Release Calendar 2026,simple
+3,What went wrong in 5.14.1?,Collect now was hidden for users who had just logged in because kill switches defaulted to on with no saved flags; fixed in 5.14.2,Postmortem: Collect Now Missing After Login (December 2026),paraphrase
+4,How many mobile hotfix versions did we ship in 2026?,Five: 5.0.1 5.8.1 5.11.1 5.14.1 and 5.14.2,Release Calendar 2026,simple
+5,Which release improved Android cold start the most and by how much?,5.5: p90 from 1.84 s to 1.38 s,Release 5.5,reasoning
+6,Why did invoices get stuck on iOS in September 2026?,A cancelled background sync left outbox rows in state sending and the next sync only picked pending rows,Postmortem: iOS Invoices Stuck in the Outbox (September 2026),simple
+7,When is the branch cut for 5.15?,Wed 16 December 2026 at 18:00 IST,Release 5.15 Plan,simple
+8,Which backend deployments were rolled back in August 2026?,notify-service 2026.08.2 on 18 Aug and web-app 2026.08.5 on 26 Aug,Rollback Log 2026,multi-part
+9,Why did customers receive duplicate WhatsApp reminders?,A Kafka client upgrade changed the default start position so old messages were read again and the duplicate check was only in memory,"Postmortem: Duplicate WhatsApp Reminders, 18 August 2026",simple
+10,Did showing the QR code first increase payments?,Yes; completed payments rose from 61% to 72%,Experiment: QR Code First on Collect Now,simple
+11,Why did we remove invoice themes?,Only 3% used them and they made PDFs harder to maintain,Product Decision Log; Experiment Log 2026,simple
+12,Will voice invoice work offline?,No; it needs internet and the microphone is hidden offline,PRD: Voice Invoice in Hindi,simple
+13,Has the e-invoicing PRD been approved?,No; it is in review,PRD: E-invoicing (IRN Generation),simple
+14,What do I do if the UPI success rate drops?,Check banks and Razorpay status; check webhook signature failures; roll back recent deployments; kill switch if over 15 minutes; run reconciliation,Runbook: UPI Success Rate Drop,multi-part
+15,How long does it take to restore the production database?,Target 2 hours; the last practice on 11 November 2026 took 1 h 32 min,Runbook: Database Restore,simple
+16,What does the customers.customer.merged Kafka topic do and who reads it?,Sent by invoice-service; read by payments-service and notify-service,Kafka Topic Catalogue,simple
+17,Who were the release captains for 5.12?,Lakshmi Narayan (Android) and Pooja Das (iOS),Release 5.12,simple
+18,What was the crash-free rate for release 4.2?,Not recorded; detailed notes before 5.0 were not kept,(none),unanswerable
