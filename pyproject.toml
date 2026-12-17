@@ -3,6 +3,7 @@ name = "confluence-rag"
 version = "0.1.0"
 description = "Production RAG over Confluence with incremental sync, hybrid search and cited answers"
 requires-python = ">=3.11"
+license = { text = "MIT" }
 dependencies = [
     "psycopg[binary]>=3.2",
     "psycopg-pool>=3.2",

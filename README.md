@@ -1,24 +1,65 @@
 # Confluence RAG
 
-Answers employees' questions from Confluence, with citations, and keeps itself up to date
-as pages change. Built for production: incremental sync, permission-aware search,
-safe re-indexing, freshness metrics and an evaluation harness.
+**Ask a question in Slack, the terminal or over HTTP, and get an answer from your Confluence pages, with
+links to the pages it came from.** The index follows Confluence as pages change, searches only the spaces
+the asker may read, and says "I couldn't find this" when the pages don't have the answer.
 
-```
-                 ┌── webhook (Confluence Automation / Forge) ──┐
-Confluence ──────┼── poll: CQL lastmodified every 5 min ───────┼─► sync_jobs (debounced queue, Postgres)
-                 └── nightly reconcile: every page id+version ─┘            │
-                                                                            ▼
-                                                     worker: fetch → convert → chunk by heading
-                                                     → embed ONLY changed chunks → atomic swap
-                                                                            │
-                                         Postgres: pages + chunks_<index> (pgvector HNSW + full-text)
-                                                                            │
-Slack / Teams / web ──► POST /ask ──► spaces allowed for user ──► hybrid search (vector + keyword, RRF)
-                                                                  ──► LLM answer with [n] citations
+| Right page found | Answers judged correct | Unanswerable questions declined | Tests |
+|:---:|:---:|:---:|:---:|
+| **100 / 101** (99.0%) | **96 / 101** (95.0%) | **4 / 4** | **57 / 57** pass |
+
+<sub>Measured on 17 December 2026 at commit `baec261`, with local models only, on a 205-page demo site.
+See [how these were measured](#how-the-results-were-obtained) and [what they don't show](#what-these-numbers-dont-show).</sub>
+
+**Contents:** [The problem](#the-problem) · [Why it was made](#why-it-was-made) · [How it works](#how-it-works) ·
+[Results](#results) · [Milestones](#milestones) · [How the results were obtained](#how-the-results-were-obtained) ·
+[Quick start](#quick-start) · [Reference](#commands) · [Known limits](#known-limits)
+
+## The problem
+
+Company knowledge is in Confluence, but getting an answer out of it is hard:
+
+- **Search returns pages, not answers.** You still have to open several and read them.
+- **People don't use the page's words.** They ask "my computer got stolen"; the page says "laptop replacement".
+- **Pages contradict each other.** A 2023 policy and its replacement both show up.
+- **Pages change all the time,** so a one-off export is soon out of date.
+- **Not everyone may read everything,** and a chatbot can leak what search would have hidden.
+- **Language models fill gaps with guesses,** which is worse than no answer for an HR or on-call question.
+
+## Why it was made
+
+A basic RAG demo (split pages, embed them, call a model) takes an afternoon, but it handles none of the last
+four problems. This project was built to handle them, with three rules:
+
+1. **Every answer can be checked.** It cites its pages, or says it found nothing.
+2. **Fresh and permission-aware by design.** Sync and access rules are part of the core, not add-ons.
+3. **Measure changes before keeping them.** Models and search changes are compared on fixed question sets.
+
+It can also run entirely on your own machines, so page content never has to leave your network.
+
+## How it works
+
+```mermaid
+flowchart LR
+    subgraph Sync["Keeping the index fresh"]
+        W[Webhook] --> Q[(Debounced queue)]
+        P[Poll every 5 min] --> Q
+        R[Nightly reconcile] --> Q
+        Q --> X[Fetch, convert,<br/>chunk by heading]
+        X --> E[Embed only<br/>changed chunks]
+    end
+    E --> DB[(Postgres<br/>pgvector + full text)]
+    subgraph Ask["Answering a question"]
+        U[Slack / CLI / API] --> A[Spaces this<br/>user may read]
+        A --> H[Vector + BM25<br/>merged with RRF]
+        H --> RR[Reranker +<br/>whole-page context]
+        RR --> L[Answer with<br/>citations]
+        L -. not found: reword, search once more .-> H
+    end
+    DB --> H
 ```
 
-## What makes it production-grade
+### Design decisions
 
 | Concern | How it's handled |
 |---|---|
@@ -36,7 +77,121 @@ Slack / Teams / web ──► POST /ask ──► spaces allowed for user ──
 | Observability | `/status`: pages, chunks, queue depth, dead jobs, freshness lag p50/p95, what reconcile had to fix |
 | Quality | `rag eval` runs a question set: retrieval hit rate, abstention accuracy, LLM-judged answer accuracy, latency |
 
-## Quick start (your PC, everything local)
+## Results
+
+### Current version
+
+| Question set | What it tests | Right page found | Answer judged correct | Declined correctly | Median / p95 time |
+|---|---|---:|---:|---:|---:|
+| [Base](eval/eval_questions.csv) (30) | HR, IT, sales and engineering basics | 27/28 | 27/28 | 2/2 | 25.8 s / 42.5 s |
+| [Hard](eval/eval_questions_hard.csv) (16) | Different wording from the page, and Hindi | 16/16 | 15/16 | – | 29.3 s / 46.9 s |
+| [Product](eval/eval_questions_product.csv) (41) | Detailed mobile product and developer docs | 40/40 | 38/40 | 1/1 | 24.2 s / 30.0 s |
+| [History](eval/eval_questions_history.csv) (18) | Releases, incidents and decisions | 17/17 | 16/17 | 1/1 | 24.6 s / 47.1 s |
+| **Total (105)** | | **100/101 (99.0%)** | **96/101 (95.0%)** | **4/4** | **25.8 s / 38.3 s** |
+
+The one page it fails to find is for "What message queue do we use?": it answers "Kafka" from a different page
+than the expected one, without naming Amazon MSK.
+
+### How search improved
+
+Each version's search code was replayed on the same 205 pages and 101 answerable questions, so only the code differs.
+
+| Version | Base | Hard | Product | History | **Right page found** | MRR |
+|---|---:|---:|---:|---:|---:|---:|
+| First version: vector + keyword search | 27/28 | 13/16 | 38/40 | 15/17 | **93/101 (92.1%)** | 0.717 |
+| + reranker | 27/28 | 11/16 | 40/40 | 17/17 | **95/101 (94.1%)** | 0.786 |
+| + reranker safeguards, wider candidate pool | 27/28 | 16/16 | 40/40 | 17/17 | **100/101 (99.0%)** | 0.819 |
+| Current: + whole pages, BM25 | 27/28 | 16/16 | 40/40 | 17/17 | **100/101 (99.0%)** | 0.818 |
+| *Current with the reranker off* | 27/28 | 14/16 | 38/40 | 16/17 | *95/101 (94.1%)* | 0.766 |
+
+MRR (mean reciprocal rank) is higher when the right page is nearer the top; 1.0 means always first.
+
+**The main lesson:** the reranker helped overall but made the hard set *worse* (13 → 11 of 16). It ranks
+Hindi questions badly, and it pushed down good matches for some reworded English ones. Skipping it for non-Latin scripts, always keeping the top
+two results of each search, and taking 100 candidates instead of 40 brought the hard set from 69% to 100%.
+
+### How answers improved
+
+Saved full runs on 16–17 December, over the same 101 answerable questions:
+
+| Run | Judged correct |
+|---|---:|
+| After the reranker safeguards and second search | 89/101 (88.1%) |
+| After whole-page context, computed arithmetic and a stricter prompt | 100/101 (99.0%) |
+| After BM25 keyword search | 95/101 (94.1%) |
+| Current version, run again on 17 December | 96/101 (95.0%) |
+
+Search found the right page 100 times out of 101 in all four runs, so the jump from 89 to 100 came from what
+the model was given and told. The later, lower scores may be judge variation or a small regression; one run
+each can't tell them apart. **Use 95%, not 99%, as the current figure.**
+
+### Options that were tested and rejected
+
+| Option | Compared with | Result | Decision |
+|---|---|---|---|
+| `embeddinggemma-2` embeddings | `bge-m3` | Pages found 65/67 vs 64/67; answers 60/67 for both | Kept `bge-m3`: no real gain |
+| `bge-reranker-v2-m3`, `bge-reranker-base` | `ms-marco-MiniLM-L12-v2` | No more accurate, 2–4× slower on CPU (recorded in commit `536917c`) | Kept MiniLM |
+
+## Milestones
+
+| Date (2026) | Commit | What was added | Effect |
+|---|---|---|---|
+| 14 Dec | `d58521c` | Incremental sync, hybrid search, cited answers, access policy, API, tests | Baseline: 93/101 pages found |
+| 14 Dec | `d6d6305` | One citation number per page; thinking models kept from returning empty answers | Cleaner citations |
+| 15 Dec | `536917c` | Optional reranker; each index stores its own embedding settings | 95/101 pages found; on the first two sets, answers went from 60/67 to 65/67 |
+| 15 Dec | `51000a8` | Slack bot for mentions and direct messages | Usable where people already ask |
+| 16 Dec | `b29aad2` | 80 pages of release, product and engineering history, plus 18 questions | A larger, more realistic test |
+| 16 Dec | `053dac0` | Hard question set, reranker safeguards, second search | 100/101 pages found; hard set 11 → 16 of 16 |
+| 16 Dec | `10c2a89` | Whole-page context, computed arithmetic, channel answers limited to shared spaces | Answers 89 → 100 of 101 in saved runs |
+| 17 Dec | `baec261` | BM25 keyword search, follow-up questions in direct messages | Pages found unchanged; answers 96/101 |
+
+## How the results were obtained
+
+**Test content.** A demo Confluence site for a fictional company, Ledgerly: 205 pages in five spaces (PRODUCT 159,
+ENG 30, HR 7, IT 5, SALES 4), stored as 850 chunks. It includes outdated and conflicting pages on purpose.
+
+**Questions.** 105 questions, each with an expected answer and the page or pages that contain it. 101 can be
+answered from the site; 4 can't, and the correct response is to say so.
+
+**What is scored**
+
+| Measure | Meaning |
+|---|---|
+| Right page found | An expected page is among those sent to the answer model, in any position |
+| Answer judged correct | A model compares the answer with the expected one and replies PASS or FAIL |
+| Declined correctly | For an unanswerable question, the bot says it found nothing |
+| Time | From question to finished answer, including any second search, without judging |
+
+**Setup.** `bge-m3` embeddings and `qwen3.8` answers through Ollama on a Mac; Postgres with pgvector and the
+`ms-marco-MiniLM-L12-v2` reranker on CPU in a Linux VM on the same Mac. `TOP_K=8`, `CANDIDATE_K=100`,
+second search on.
+
+**Run it yourself**
+
+```bash
+for set in eval_questions eval_questions_hard eval_questions_product eval_questions_history; do
+  rag eval eval/$set.csv --judge --out eval/results_$set.csv
+done
+```
+
+Each run writes every question, answer and verdict to a CSV plus a summary JSON. These files are gitignored. The
+questions match the demo site, so for your own Confluence, write a CSV with the same columns:
+`id,question,expected_answer,source_page,type`.
+
+The search comparison ran the `rag/` code from each commit against the same live index, without the answer
+model. Sync and permission behaviour is checked separately by the [test suite](#testing).
+
+### What these numbers don't show
+
+- **The search was tuned on these same questions.** There is no held-out set, so expect lower scores on new ones.
+- **The judge is the same model that writes the answers,** and some verdicts are debatable. Check the CSV by hand.
+- **The sets are small.** One question is about 1 point overall and 6 points on the hard set. Four unanswerable
+  questions are too few to claim a rate.
+- **The content is synthetic,** and cleaner than most real Confluence sites.
+- **Times depend on the hardware and its load.** The median was 11–15 s per set in the last runs of 16 December and
+  24–29 s on the 17th on the same setup; the cause wasn't investigated.
+
+## Quick start
 
 Requirements: Docker, and [Ollama](https://ollama.com) if you want local models.
 
@@ -48,14 +203,17 @@ ollama pull qwen2.5:7b-instruct             # optional: local answer model inste
 
 docker compose up -d --build                # postgres, api, worker
 docker compose run --rm worker rag full-sync    # first full index
-docker compose run --rm worker rag ask "How many days of annual leave do I get?"
+docker compose exec api rag ask "How many days of annual leave do I get?"
 ```
 
 In `.env`, point `EMBED_BASE_URL` / `LLM_BASE_URL` at `http://host.docker.internal:11434` if Ollama
 runs on the host, or use `docker compose --profile local-ai up -d` to run Ollama in Compose
 (NVIDIA GPU) and set them to `http://ollama:11434`.
 
-Without Docker:
+The Docker image doesn't include the reranker. To use it, install without Docker and see
+[Choosing models](#choosing-models).
+
+Without Docker (Python 3.11+, and Postgres with pgvector 0.8+):
 
 ```bash
 pip install -e ".[anthropic,dev]"
@@ -164,14 +322,11 @@ of the best `EXPAND_PAGES` (3) pages are sent too, if the page is under `EXPAND_
 (`compute_formulas` in `rag/answer.py`), because small models get arithmetic wrong.
 
 **Reranker.** `RERANK_MODEL` turns on a cross-encoder that re-scores the fused candidates (up to
-`RERANK_CANDIDATES`) before the top-k cut. On our eval set `cross-encoder/ms-marco-MiniLM-L12-v2`
-raised retrieval hit rate from 95.5% to 98.5% for about 4s per question on CPU; the larger
-`BAAI/bge-reranker-v2-m3` was no more accurate and about 4x slower. MiniLM is English-only,
+`RERANK_CANDIDATES`) before the top-k cut. `cross-encoder/ms-marco-MiniLM-L12-v2` gave the best [results](#results)
+for about 4s per question on CPU. MiniLM is English-only,
 so questions mostly in another script (Hindi, Tamil...) skip it; set `RERANK_LATIN_ONLY=false` with a
 multilingual reranker. The best `RERANK_KEEP_TOP` (2) results of each search are always passed to the
-answer model in addition to the top-k, so the reranker can't drop a strong match. On the hard question
-set (`eval/eval_questions_hard.csv`: different wording, Hindi) these changes and `CANDIDATE_K=100`
-raised retrieval hit rate from 69% to 100%, with no change on the other sets.
+answer model in addition to the top-k, so the reranker can't drop a strong match.
 Install with `pip install -e ".[rerank]" --extra-index-url https://download.pytorch.org/whl/cpu`.
 
 ## Testing
@@ -191,11 +346,16 @@ Watch `/status`:
 * `queue.dead`: pages that failed 10 times. Check `sync_jobs.last_error`.
 * `last_reconcile.found`: should be ~0 on a normal day once webhooks are on. If it's high, events are being missed.
 
-## Known limits (next steps)
+## Known limits
 
 * Attachments (PDF, Office files), blog posts and comments are not indexed yet.
 * Pages with read restrictions are skipped entirely rather than filtered per user (`INDEX_RESTRICTED_PAGES=false`).
   Per-user page permissions would need Confluence user mapping.
 * A parent rename updates child breadcrumbs only when the children are next re-indexed.
-* No reranker yet; a cross-encoder (e.g. bge-reranker) after RRF is the next quality step.
+* The default reranker understands only English; other scripts skip it.
+* The evaluation needs a held-out question set and an independent judge.
 * Bedrock and Azure OpenAI providers are not included (the provider interface is small to add).
+
+## License
+
+[MIT](LICENSE)
