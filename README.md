@@ -99,13 +99,17 @@ What it searches depends on who can see the answer:
 * **Channels, private ones included,** use only the policy's `default` spaces, whoever asks, because
   everyone in the channel can read the answer. If nothing is found, the bot suggests a direct message.
 
+**Follow-up questions** work in direct messages: "and for iOS?" is completed from the conversation (the
+thread, or the last 30 minutes) before searching, and the bot shows how it understood it. The conversation
+is read from Slack each time and stored nowhere. Channel questions are always taken on their own.
+
 So `default` must only list spaces that everyone in the Slack workspace may read, guests included.
 
 ## API
 
 | Endpoint | Auth | Purpose |
 |---|---|---|
-| `POST /ask` `{"question", "user_id", "groups", "debug"}` | `X-API-Key` | Answer + citations + searched spaces |
+| `POST /ask` `{"question", "user_id", "groups", "history", "debug"}` | `X-API-Key` | Answer + citations + searched spaces |
 | `POST /webhooks/confluence` | `X-Webhook-Secret` header or `?secret=` | Queue a changed page |
 | `POST /admin/reindex` `{"page_id" \| "space_key" \| "all": true}` | `Authorization: Bearer ADMIN_TOKEN` | Force re-index |
 | `GET /status` | Bearer admin token | Metrics |
@@ -144,6 +148,9 @@ so a forged or replayed webhook can't inject content.
 
 `EMBED_DIM` must match the model. Changing the embedding model = `rag rebuild-index` + `rag activate-index`.
 
+**Keyword search** is BM25, computed in SQL from the stored `tsvector` (no extension needed): rare words
+such as "broker" count for more than common ones such as "service".
+
 **Second search.** When the first search doesn't answer a question, the answer model rewords it and
 searches once more before the bot says "not found". The second search uses the same allowed spaces,
 and its answer is used only if it cites a source. Only those questions get slower (two more model
@@ -174,7 +181,7 @@ the seed pages in `tests/fixtures/seed` and a deterministic test embedder.
 
 ```bash
 createdb rag_test   # or set TEST_DATABASE_URL
-pytest -q           # 50 tests: converter, chunking, client (mocked HTTP), sync end-to-end, API
+pytest -q           # 57 tests: converter, chunking, client (mocked HTTP), sync end-to-end, API
 ```
 
 ## Operating it

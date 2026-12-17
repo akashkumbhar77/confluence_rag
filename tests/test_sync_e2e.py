@@ -308,3 +308,18 @@ def test_best_pages_are_sent_whole_within_the_allowed_spaces(env):
     assert {h.chunk_id for h in got()} == leave and len(got()) == len(leave) > 1
     assert len(got(expand_max_chars=100)) == 1  # long pages are not expanded
     assert {h.space_key for h in got()} == {"HR"}
+
+
+def test_keyword_search_weights_rare_words_and_respects_spaces(env):
+    fc, eng, retr, _ = env
+    rare = fc.add_page("ENG", "Zebra", "<p>The zebra service runs here.</p>")
+    for i in range(6):
+        fc.add_page("ENG", f"Common {i}", "<p>The service is a service, a service and again a service.</p>")
+    eng.full_sync()
+    with db.connect() as conn:
+        rows = retr._keyword(conn, "chunks_v1", "zebra service", ["ENG"], 10)
+        assert rows[0]["chunk_id"].startswith(rare.id + ":") and len(rows) > 3
+        assert [r["rank"] for r in rows] == sorted((r["rank"] for r in rows), reverse=True)
+        assert retr._keyword(conn, "chunks_v1", "zebra", ["HR"], 10) == []
+        for odd in ("the of", "", "a' & | ! :* \\\\ ( ) -- ;", "<->"):
+            assert isinstance(retr._keyword(conn, "chunks_v1", odd, ["ENG"], 10), list)

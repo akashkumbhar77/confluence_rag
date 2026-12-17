@@ -13,7 +13,7 @@ from __future__ import annotations
 import hmac
 import logging
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
@@ -31,10 +31,16 @@ from .sync import queue
 log = logging.getLogger(__name__)
 
 
+class Turn(BaseModel):
+    role: Literal["user", "assistant"]
+    text: str = Field(max_length=4000)
+
+
 class AskRequest(BaseModel):
     question: str = Field(min_length=2, max_length=2000)
     user_id: str | None = None
     groups: list[str] = Field(default_factory=list)
+    history: list[Turn] = Field(default_factory=list, max_length=10)  # earlier turns, oldest first
     debug: bool = False
 
 
@@ -84,7 +90,8 @@ def create_app(settings: Settings | None = None, answerer: Answerer | None = Non
     @app.post("/ask", dependencies=[Depends(require_api_key)])
     async def ask(req: AskRequest) -> dict:
         spaces = state["policy"].spaces_for(req.user_id, req.groups)
-        ans = await run_in_threadpool(state["answerer"].ask, req.question, spaces, req.debug)
+        ans = await run_in_threadpool(state["answerer"].ask, req.question, spaces, req.debug,
+                                      [t.model_dump() for t in req.history])
         out = ans.to_dict()
         out["searched_spaces"] = spaces
         return out

@@ -29,6 +29,8 @@ API_DOWN = ":warning: I can't reach the knowledge base right now. Please try aga
 NOT_A_QUESTION = "Ask me a question about our Confluence docs, e.g. _How many days of annual leave do I get?_"
 CHANNEL_HINT = ("In channels I only search pages that everyone can read. "
                 "Send me a direct message to search everything you have access to.")
+HISTORY_TURNS = 6  # earlier messages sent along with a DM question
+HISTORY_SECONDS = 30 * 60  # outside a thread, older messages are another conversation
 MAX_TEXT = 2900  # Slack section blocks hold 3000 characters
 
 _MENTION = re.compile(r"<@[A-Z0-9]+>")
@@ -116,22 +118,51 @@ class RagClient:
         self.http = httpx.Client(base_url=base_url.rstrip("/"), timeout=timeout,
                                  headers={"X-API-Key": api_key})
 
-    def ask(self, question: str, user_id: str | None) -> dict:
+    def ask(self, question: str, user_id: str | None, history: list[dict] | None = None) -> dict:
         """user_id None: the API searches only the policy's default spaces."""
-        r = self.http.post("/ask", json={"question": question, "user_id": user_id})
+        r = self.http.post("/ask", json={"question": question, "user_id": user_id, "history": history or []})
         r.raise_for_status()
         return r.json()
 
 
+# ------------------------------------------------------------------ conversation
+
+def dm_history(client: Any, channel: str, ts: str, thread_ts: str | None) -> list[dict]:
+    """Earlier messages of this DM, oldest first, so "and for iOS?" can be understood.
+
+    In a thread: that thread. Otherwise: the last half hour. Read from Slack each time, stored nowhere.
+    Only for DMs: people in a channel must not get answers shaped by what others can't see.
+    """
+    try:
+        if thread_ts:
+            msgs = client.conversations_replies(channel=channel, ts=thread_ts, latest=ts, limit=200)["messages"]
+        else:
+            msgs = client.conversations_history(channel=channel, latest=ts, limit=3 * HISTORY_TURNS,
+                                                oldest=f"{float(ts) - HISTORY_SECONDS:.6f}")["messages"]
+    except Exception:  # noqa: BLE001 - answer without the history
+        log.warning("could not read the conversation; answering without it", exc_info=True)
+        return []
+    turns = []
+    for m in sorted(msgs, key=lambda m: float(m["ts"])):
+        text = clean_question(m.get("text", ""))
+        if float(m["ts"]) >= float(ts) or m.get("subtype") not in (None, "bot_message") or not text:
+            continue
+        if text in (THINKING, API_DOWN, NOT_A_QUESTION):
+            continue
+        turns.append({"role": "assistant" if m.get("bot_id") else "user", "text": text[:MAX_TEXT]})
+    return turns[-HISTORY_TURNS:]
+
+
 # ------------------------------------------------------------------ one question, end to end
 
-def answer_in_slack(client: Any, ask: Callable[[str, str | None], dict], identity: Identity, *,
+def answer_in_slack(client: Any, ask: Callable[..., dict], identity: Identity, *,
                     channel: str, thread_ts: str | None, slack_user: str, text: str,
-                    private: bool = False) -> None:
+                    private: bool = False, ts: str | None = None) -> None:
     """Post a placeholder, ask the RAG API, then replace the placeholder with the answer.
 
     private: only the asker can see the reply, so it may use their personal access. Leave it False
-    anywhere other people can read along.
+    anywhere other people can read along. With ts (the message's own timestamp), a private question
+    can also be a follow-up to earlier messages.
     """
     question = clean_question(text)
     if len(question) < 2:
@@ -139,8 +170,15 @@ def answer_in_slack(client: Any, ask: Callable[[str, str | None], dict], identit
         return
     placeholder = client.chat_postMessage(channel=channel, thread_ts=thread_ts, text=THINKING)
     try:
-        ans = ask(question, identity.user_id(slack_user) if private else None)
+        if private:
+            history = dm_history(client, channel, ts, thread_ts) if ts else []
+            ans = ask(question, identity.user_id(slack_user), history)
+        else:
+            ans = ask(question, None)
         fallback, blocks = answer_blocks(ans)
+        if ans.get("asked_as"):  # show how a follow-up was understood, so a wrong guess is visible
+            asked = re.sub(r"[<>&*_~`]", "", ans["asked_as"])
+            blocks.append({"type": "context", "elements": [{"type": "mrkdwn", "text": f"Understood as: {asked}"}]})
         if not private and not ans.get("found"):
             blocks.append({"type": "context", "elements": [{"type": "mrkdwn", "text": CHANNEL_HINT}]})
         log.info("answered %s (found=%s, %s ms)", slack_user, ans.get("found"), ans.get("latency_ms"))
@@ -173,7 +211,7 @@ def build_app(s: Settings, rag: RagClient | None = None):
             return
         answer_in_slack(client, rag.ask, identity, channel=event["channel"],
                         thread_ts=event.get("thread_ts"), slack_user=event["user"],
-                        text=event.get("text", ""), private=True)
+                        text=event.get("text", ""), private=True, ts=event["ts"])
 
     return app
 

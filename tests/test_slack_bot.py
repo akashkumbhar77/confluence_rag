@@ -55,7 +55,7 @@ def test_long_answer_is_truncated():
 def test_answer_in_slack_posts_placeholder_then_answer_with_email_identity():
     slack, asked = FakeSlack(), []
 
-    def ask(q, uid):
+    def ask(q, uid, history):
         asked.append((q, uid))
         return ANSWER
 
@@ -111,7 +111,7 @@ def test_channel_answers_never_use_personal_access(monkeypatch):
     class Rag:
         asked = []
 
-        def ask(self, q, uid):
+        def ask(self, q, uid, history=None):
             self.asked.append(uid)
             return {"answer": "I couldn't find this.", "found": False, "citations": []}
 
@@ -121,9 +121,9 @@ def test_channel_answers_never_use_personal_access(monkeypatch):
 
     handlers["app_mention"]({"channel": "C1", "ts": "1.1", "user": "U1", "text": "<@UBOT> kafka?"}, app.client)
     assert Rag.asked == [None] and app.client.lookups == 0 and hints()
-    handlers["message"]({"channel": "D1", "channel_type": "im", "user": "U1", "text": "kafka?"}, app.client)
+    handlers["message"]({"channel": "D1", "channel_type": "im", "ts": "2.2", "user": "U1", "text": "kafka?"}, app.client)
     assert Rag.asked == [None, "akash@example.com"] and not hints()
-    handlers["message"]({"channel": "C1", "channel_type": "channel", "user": "U1", "text": "kafka?"}, app.client)
+    handlers["message"]({"channel": "C1", "channel_type": "channel", "ts": "3.3", "user": "U1", "text": "kafka?"}, app.client)
     assert len(Rag.asked) == 2
 
 
@@ -131,3 +131,58 @@ def test_channel_hint_only_when_nothing_was_found():
     slack = FakeSlack()
     answer_in_slack(slack, lambda q, uid: ANSWER, Identity(slack), channel="C1", thread_ts="1", slack_user="U1", text="leave?")
     assert CHANNEL_HINT not in str(slack.updates[-1])
+
+
+class Chat(FakeSlack):
+    def __init__(self, messages=(), fail=False):
+        super().__init__()
+        self.messages, self.fail, self.reads = list(messages), fail, []
+
+    def _read(self, kind, kw):
+        self.reads.append((kind, kw))
+        if self.fail:
+            raise RuntimeError("missing_scope")
+        return {"messages": self.messages}
+
+    def conversations_history(self, **kw):
+        return self._read("history", kw)
+
+    def conversations_replies(self, **kw):
+        return self._read("replies", kw)
+
+
+CHAT = [  # newest first, as Slack returns a DM
+    {"ts": "1000.5", "user": "U1", "text": "and for iOS?"},
+    {"ts": "1000.4", "bot_id": "B1", "text": THINKING},
+    {"ts": "1000.3", "user": "U1", "text": "x", "subtype": "message_deleted"},
+    {"ts": "1000.2", "bot_id": "B1", "text": "Android 8.0 [1]."},
+    {"ts": "1000.1", "user": "U1", "text": "Minimum Android version?"},
+]
+TURNS = [{"role": "user", "text": "Minimum Android version?"}, {"role": "assistant", "text": "Android 8.0 [1]."}]
+
+
+def _ask_in(chat, **kw):
+    seen = []
+
+    def ask(q, uid, history=None):
+        seen.append(history)
+        return {**ANSWER, "asked_as": "Minimum <iOS> version?"}
+
+    answer_in_slack(chat, ask, Identity(chat), channel="X1", slack_user="U1", text="and for iOS?", ts="1000.5", **kw)
+    return seen[0]
+
+
+def test_dm_follow_up_sends_the_conversation_and_shows_how_it_was_understood():
+    chat = Chat(CHAT)
+    assert _ask_in(chat, thread_ts=None, private=True) == TURNS
+    assert chat.reads[0][0] == "history" and chat.reads[0][1]["oldest"] == "-799.500000"
+    assert "Understood as: Minimum iOS version?" in str(chat.updates[-1]["blocks"])
+    chat = Chat(CHAT)
+    assert _ask_in(chat, thread_ts="1000.1", private=True) == TURNS and chat.reads[0][0] == "replies"
+
+
+def test_channels_never_read_history_and_a_failed_read_still_answers():
+    chat = Chat(CHAT)
+    assert _ask_in(chat, thread_ts="1000.1") is None and chat.reads == []
+    chat = Chat(fail=True)
+    assert _ask_in(chat, thread_ts=None, private=True) == [] and "24 days" in chat.updates[-1]["text"]

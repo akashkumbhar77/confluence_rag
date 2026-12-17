@@ -1,4 +1,4 @@
-"""Hybrid retrieval: pgvector similarity + Postgres full-text, fused with Reciprocal Rank Fusion,
+"""Hybrid retrieval: pgvector similarity + BM25 keyword search, fused with Reciprocal Rank Fusion,
 optionally re-scored by a cross-encoder reranker.
 
 Filtering by space happens inside both queries, so a user never retrieves (and the LLM never
@@ -15,6 +15,7 @@ from .providers import Embedder, make_embedder
 from .rerank import Reranker
 
 RRF_K = 60
+BM25_K1, BM25_B = 1.2, 0.75  # the usual defaults: word-repeat saturation, length normalisation
 
 
 def mostly_latin(text: str) -> bool:
@@ -74,6 +75,38 @@ class Retriever:
             self._embedders[key] = make_embedder(es)
         return self._embedders[key]
 
+    def _keyword(self, conn, table: str, question: str, spaces: list[str], limit: int) -> list[dict]:
+        """BM25 over the stored tsvector. Postgres' own ts_rank gives a common word ("service") as much
+        weight as a rare one ("broker"); BM25 weights words by how few chunks contain them.
+
+        Any matching word counts (OR). Statistics come only from the allowed spaces, so scores reveal
+        nothing about other spaces. Chunk length is measured in characters.
+        """
+        return conn.execute(
+            f"""WITH terms AS MATERIALIZED (
+                    SELECT unnest(tsvector_to_array(to_tsvector('english', %(q)s))) AS term
+                ), query AS MATERIALIZED (
+                    SELECT string_agg(quote_literal(term), ' | ')::tsquery AS q FROM terms
+                ), stats AS MATERIALIZED (
+                    SELECT count(*)::float8 AS n, avg(length(search_text))::float8 AS avg_len
+                    FROM {table} WHERE space_key = ANY(%(spaces)s)
+                ), matches AS MATERIALIZED (
+                    SELECT c.chunk_id, length(c.search_text)::float8 AS len, u.lexeme AS term,
+                           cardinality(u.positions)::float8 AS tf
+                    FROM {table} c, query, unnest(c.tsv) AS u
+                    WHERE c.tsv @@ query.q AND c.space_key = ANY(%(spaces)s)
+                      AND u.lexeme IN (SELECT term FROM terms)
+                ), idf AS (
+                    SELECT term, ln(1 + (stats.n - count(*) + 0.5) / (count(*) + 0.5)) AS w
+                    FROM matches, stats GROUP BY term, stats.n
+                )
+                SELECT chunk_id, sum(w * tf * (%(k1)s + 1)
+                                     / (tf + %(k1)s * (1 - %(b)s + %(b)s * len / avg_len)))::float8 AS rank
+                FROM matches JOIN idf USING (term), stats
+                GROUP BY chunk_id ORDER BY rank DESC, chunk_id LIMIT %(limit)s""",
+            {"q": question, "spaces": spaces, "limit": limit, "k1": BM25_K1, "b": BM25_B},
+        ).fetchall()
+
     def search(self, question: str, spaces: list[str], top_k: int | None = None) -> RetrievalResult:
         top_k = top_k or self.s.top_k
         if not spaces or not question.strip():
@@ -92,16 +125,7 @@ class Retriever:
                     WHERE space_key = ANY(%s) ORDER BY embedding <=> %s LIMIT %s""",
                 (qvec, spaces, qvec, n),
             ).fetchall()
-            # OR the terms (plainto_tsquery ANDs them, which rarely matches a natural question).
-            kw_rows = conn.execute(
-                f"""WITH q AS (
-                        SELECT to_tsquery('english', replace(plainto_tsquery('english', %s)::text, '&', '|')) AS query
-                    )
-                    SELECT chunk_id, ts_rank_cd(tsv, q.query, 32) AS rank FROM {t}, q
-                    WHERE q.query::text <> '' AND tsv @@ q.query AND space_key = ANY(%s)
-                    ORDER BY rank DESC LIMIT %s""",
-                (question, spaces, n),
-            ).fetchall()
+            kw_rows = self._keyword(conn, t, question, spaces, n)
 
             fused: dict[str, float] = {}
             sims = {r["chunk_id"]: float(r["sim"]) for r in vec_rows}
