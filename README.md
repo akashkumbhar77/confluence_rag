@@ -1,8 +1,65 @@
 # Confluence RAG
 
-**Ask a question in Slack, the terminal or over HTTP, and get an answer from your Confluence pages, with
-links to the pages it came from.** The index follows Confluence as pages change, searches only the spaces
-the asker may read, and says "I couldn't find this" when the pages don't have the answer.
+**A question-answering assistant for your company's Confluence.** Ask in plain language from Slack, the
+terminal or an HTTP API, and get a short answer with links to the pages it came from. If the pages don't have
+the answer, it says so instead of guessing.
+
+**Contents:** [What it does](#what-it-does) · [Why it was made](#why-it-was-made) · [How it works](#how-it-works) ·
+[Results](#results) · [Milestones](#milestones) · [How the results were obtained](#how-the-results-were-obtained) ·
+[Quick start](#quick-start) · [Reference](#commands) · [Known limits](#known-limits)
+
+## What it does
+
+Here is a real exchange with the demo site, shortened. Two HR pages disagree: a 2023 guideline says ₹15,000, and
+the policy that replaced it says ₹25,000.
+
+> **How much is the home office allowance?**
+>
+> The home office allowance is a one-time setup allowance of ₹25,000 [1].
+> - **Items:** Chair, desk, or monitor [1].
+> - **Claim process:** Through the expense process within your first 90 days [1].
+> - **Note:** This replaces the older 2023 guideline of ₹15,000 [2].
+>
+> [1] Work From Home Policy · [2] Remote Work Guidelines (2023)
+
+It used the newer page, mentioned the older one, and cited both so you can check. When the answer isn't there, it
+says that and points to someone who can help:
+
+> **What is the office Wi-Fi password?**
+>
+> I couldn't find this in the Confluence pages you have access to. […] you can contact IT on #it-help [1].
+
+It also:
+
+- **understands questions that don't use the page's words.** "My computer got stolen. What now?" finds the
+  laptop replacement page;
+- **answers in the language of the question,** for example a Hindi question about English pages;
+- **handles follow-ups** such as "and for iOS?" in Slack direct messages;
+- **keeps up with edits,** usually within about 5–7 minutes, without re-indexing everything;
+- **searches only the spaces the asker may read.**
+
+## Why it was made
+
+Most companies already have the answers written down. The trouble is getting to them. Someone who wants to know
+whether they can deploy on a Friday has to guess the right search words, open several pages, work out which one is
+current, and often ends up asking a colleague anyway.
+
+A language model that reads the pages for you is the obvious fix, and a basic version is quick to build: split the
+pages, index them, and pass the best matches to a model. But that version isn't safe to rely on at work:
+
+| What goes wrong | Why it matters | What this project does |
+|---|---|---|
+| The index is a snapshot | Yesterday's policy is presented as today's | Follows Confluence continuously and re-indexes only what changed |
+| Old and new pages conflict | A replaced rule is quoted with confidence | Gives the model each page's date, prefers the newer one and says so |
+| Access rules are ignored | The bot reveals what search would have hidden | Filters by space before searching and never indexes restricted pages |
+| The model fills gaps | A made-up HR or on-call answer is worse than none | Answers only from the pages, cites them, or says it found nothing |
+| Nobody knows how good it is | Changes are judged by feel | Scores model and search changes on fixed question sets |
+
+**The motive is to close that gap:** to build an assistant whose answers people can check and trust, not just one
+that demos well. It's also built to run entirely on your own machines if you want, because internal documentation is
+often the last thing a company wants to send to someone else's servers.
+
+### Does it work?
 
 | Right page found | Answers judged correct | Unanswerable questions declined | Tests |
 |:---:|:---:|:---:|:---:|
@@ -11,33 +68,20 @@ the asker may read, and says "I couldn't find this" when the pages don't have th
 <sub>Measured on 17 December 2026 at commit `baec261`, with local models only, on a 205-page demo site.
 See [how these were measured](#how-the-results-were-obtained) and [what they don't show](#what-these-numbers-dont-show).</sub>
 
-**Contents:** [The problem](#the-problem) · [Why it was made](#why-it-was-made) · [How it works](#how-it-works) ·
-[Results](#results) · [Milestones](#milestones) · [How the results were obtained](#how-the-results-were-obtained) ·
-[Quick start](#quick-start) · [Reference](#commands) · [Known limits](#known-limits)
-
-## The problem
-
-Company knowledge is in Confluence, but getting an answer out of it is hard:
-
-- **Search returns pages, not answers.** You still have to open several and read them.
-- **People don't use the page's words.** They ask "my computer got stolen"; the page says "laptop replacement".
-- **Pages contradict each other.** A 2023 policy and its replacement both show up.
-- **Pages change all the time,** so a one-off export is soon out of date.
-- **Not everyone may read everything,** and a chatbot can leak what search would have hidden.
-- **Language models fill gaps with guesses,** which is worse than no answer for an HR or on-call question.
-
-## Why it was made
-
-A basic RAG demo (split pages, embed them, call a model) takes an afternoon, but it handles none of the last
-four problems. This project was built to handle them, with three rules:
-
-1. **Every answer can be checked.** It cites its pages, or says it found nothing.
-2. **Fresh and permission-aware by design.** Sync and access rules are part of the core, not add-ons.
-3. **Measure changes before keeping them.** Models and search changes are compared on fixed question sets.
-
-It can also run entirely on your own machines, so page content never has to leave your network.
-
 ## How it works
+
+Two things happen independently, and they meet in one Postgres database.
+
+**Keeping the index fresh.** Webhooks, a poll every 5 minutes and a nightly full comparison all report changed pages
+to one queue. A worker fetches each page, splits it at its headings, and creates embeddings (numeric representations
+of meaning) only for the sections that changed.
+
+**Answering a question.**
+1. Work out which spaces this person may read.
+2. Search those spaces two ways: by meaning, and by keyword. Merge the two lists.
+3. Optionally, let a second model (the reranker) re-order the best matches by reading them against the question.
+4. Give the answer model the best sections, plus the rest of the top pages if they are short.
+5. Return the answer with citations. If nothing was found, reword the question and search once more before saying so.
 
 ```mermaid
 flowchart LR
